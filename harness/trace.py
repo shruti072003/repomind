@@ -5,6 +5,22 @@ writes everything in between: call trace.model_call after every model call,
 trace.tool_call after every tool call, and, in the agent's loop, trace.end
 exactly once with the reason the loop stopped. checks/FORMATS.md has the
 fields; the checker reads nothing else.
+
+Assignment 2 adds these (checks/FORMATS.md, section 10):
+
+    trace.model_call(step, response, purpose="plan")   # or "revise", "execute", "critique"
+    trace.plan(version, plan)                           # a plan line: the plan as data
+    trace.event("off_plan", step=..., tool=...)         # an event line of the kind named
+    trace.event("revision", checkpoint=..., version=..., valid=...)
+    trace.event("critique", round=..., mode=..., result=..., reason=..., changed=..., draft=...)
+    trace.event("compaction", threshold=..., tokens=...)
+    trace.event("question", path=..., answer=...)
+    trace.event("schema", errors=[...])
+
+`paths` and `plan_step` on every tool_call line (the files the call returned, and
+the plan step it ran for: ctx.call_tool(step, name, input, plan_step=id)), and two
+terminal reasons: escalated, for a run that hands the issue to a person, and quota,
+which the runner writes when the vendor's daily quota stops a run.
 """
 
 from __future__ import annotations
@@ -14,7 +30,7 @@ import threading
 import time
 from pathlib import Path
 
-from harness.formats import TERMINAL_REASONS
+from harness.formats import EVENT_FIELDS, PURPOSES, RESERVED_TYPES, TERMINAL_REASONS, result_paths
 
 
 class TraceWriter:
@@ -35,11 +51,18 @@ class TraceWriter:
             self._fh.flush()
 
     # -- for your code ----------------------------------------------------------------
-    def model_call(self, step: int, response) -> None:
-        """Record one model call. `response` is what ModelClient.create returned."""
+    def model_call(self, step: int, response, purpose: str | None = None) -> None:
+        """Record one model call. `response` is what ModelClient.create returned.
+
+        `purpose` says what the call was for: "plan" (the planner), "revise" (the
+        reviser), "execute" (the executor filling in a step) or "critique" (the
+        second pass: a self critique, or a rewrite of the draft), or None."""
+        if purpose is not None and purpose not in PURPOSES:
+            raise ValueError(f"unknown purpose {purpose!r}; use one of {PURPOSES} or None")
         self._write({
             "type": "model_call",
             "step": step,
+            "purpose": purpose,
             "model": response.model,
             "stop_reason": response.stop_reason,
             "latency_s": round(response.latency_s, 3),
@@ -49,21 +72,60 @@ class TraceWriter:
             "text": response.text[:2000],
         })
 
-    def tool_call(self, step: int, call, result) -> None:
-        """Record one tool call. `call` is a ToolCall; `result` is what ToolRegistry.call returned."""
+    def tool_call(self, step: int, call, result, plan_step=None) -> None:
+        """Record one tool call. `call` is a ToolCall; `result` is what ToolRegistry.call returned.
+
+        `plan_step` is the id of the plan step the executor is running, or None
+        outside a plan (Assignment 1's ways). ctx.call_tool passes it on."""
         self._write({
             "type": "tool_call",
             "step": step,
+            "plan_step": plan_step,
             "name": call.name,
             "input": call.input,
             "is_error": result.is_error,
             "latency_s": round(result.latency_s, 3),
             "result_chars": len(result.content),
             "result_excerpt": result.content[:300],
+            "paths": result_paths(call.name, call.input, result.content, result.is_error),
         })
 
+    def plan(self, version: int, plan: dict) -> None:
+        """Record a version of the plan, as data, before any of its steps runs.
+
+        Version 1 comes before the run's first tool call. Log a revision only once
+        it has passed your validator; a rejected one gets a revision event instead."""
+        if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+            raise ValueError(f"plan version must be an integer from 1, not {version!r}")
+        if not isinstance(plan, dict) or not isinstance(plan.get("steps"), list):
+            raise ValueError("a plan is a dict with a 'steps' list (checks/FORMATS.md, section 10.1)")
+        self._write({"type": "plan", "version": version, "plan": plan})
+
+    def event(self, kind: str, **fields) -> None:
+        """Record an event line whose type is `kind`, with any fields you give it.
+
+        Assignment 2 names six kinds, each with fields it must carry:
+            off_plan     step, tool                          a call your executor refused
+            revision     checkpoint, version, valid          an attempt to revise the plan
+            critique     round, mode, result, reason, changed, draft    one round of the second pass
+            compaction   threshold, tokens                   older turns replaced by a summary
+            question     path, answer                        Part G: "Has this run seen <path>?"
+            schema       errors                              a plan that broke agent/plan_schema.json
+        Other kinds are yours, as long as they are not a line type the harness writes."""
+        if not isinstance(kind, str) or not kind.isidentifier():
+            raise ValueError(f"event kind must be a plain name such as 'off_plan', not {kind!r}")
+        if kind in RESERVED_TYPES:
+            raise ValueError(f"{kind!r} is a line the harness writes; use trace.{kind}() or another kind")
+        clash = {"run_id", "t", "type"} & set(fields)
+        if clash:
+            raise ValueError(f"event fields may not be named {sorted(clash)}")
+        missing = [f for f in EVENT_FIELDS.get(kind, ()) if f not in fields]
+        if missing:
+            raise ValueError(f"a {kind} event needs {missing} (checks/FORMATS.md, section 10.4)")
+        self._write({"type": kind, **fields})
+
     def end(self, terminal_reason: str, detail: str = "") -> None:
-        """Record why the loop stopped. Call it once, from your harness code, never from the model's words."""
+        """Record why the run stopped. Call it once, from your harness code, never from the model's words."""
         if terminal_reason not in TERMINAL_REASONS:
             raise ValueError(f"unknown terminal_reason {terminal_reason!r}; see harness.formats.TERMINAL_REASONS")
         if self._ended:
@@ -76,14 +138,19 @@ class TraceWriter:
     def ended(self) -> bool:
         return self._ended
 
+    def close(self) -> None:
+        """Close the file without a run_end line (tests, and checks that only write a few lines)."""
+        with self._lock:
+            if not self._fh.closed:
+                self._fh.close()
+
     def run_end(self, totals: dict, error: str | None) -> None:
         if not self._ended:
             self.end("crashed" if error else "completed",
                      detail="written by the runner" + ("; your way raised, see run_end.error" if error else ""))
         self._write({"type": "run_end", "elapsed_s": round(time.monotonic() - self._t0, 3),
                      "totals": totals, "error": error})
-        with self._lock:
-            self._fh.close()
+        self.close()
 
 
 def read_trace(path: Path) -> list[dict]:

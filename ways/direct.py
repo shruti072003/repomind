@@ -1,21 +1,16 @@
-"""Way 1, the direct call. Nobody decides the next step: there is one step.
+"""Way 1, the direct call: one model call, no tools."""
 
-Read the issue, make ONE model call that gets the issue plus ctx.repo_summary and
-no tools, turn its answer into a comment with harness.formats.format_triage_comment,
-and post it. Your code posts the comment, not the model.
-"""
-
-from harness.formats import format_triage_comment
-from ways.common import label_and_file, parse_json, system_prompt
+from harness.formats import format_triage_comment, parse_triage_comment
+from ways.common import code_tool
 
 
 def run(ctx) -> None:
-    issue = ctx.call_tool(0, "read_issue", {"number": ctx.issue_number}).content
-    message = f"Repository summary:\n\n{ctx.repo_summary}\n\nIssue:\n\n{issue}"
-    response = ctx.client.create(system=system_prompt(ctx, "direct.md"),
-                                 messages=[{"role": "user", "content": message}])
+    issue = code_tool(ctx, 0, "read_issue", {"number": ctx.issue_number})
+    response = ctx.client.create(
+        system=ctx.prompt("direct.md"),
+        messages=[{"role": "user", "content": f"{ctx.repo_summary}\n\n---\n\nThe issue:\n\n{issue}"}],
+    )
     ctx.trace.model_call(1, response)
-    answer = parse_json(response.text)
-    label, file = label_and_file(answer)
-    body = format_triage_comment(label, file, str(answer.get("reason") or ""))
-    ctx.call_tool(1, "post_comment", {"number": ctx.issue_number, "body": body})
+    label, file = parse_triage_comment(response.text)
+    code_tool(ctx, 1, "post_comment",
+              {"number": ctx.issue_number, "body": format_triage_comment(label or "bug", file)})

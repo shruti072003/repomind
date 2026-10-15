@@ -34,7 +34,10 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 class AnthropicBackend:
     """Claude through the official SDK. Credentials come from the environment:
-    ANTHROPIC_API_KEY, or a profile from `ant auth login`."""
+    ANTHROPIC_API_KEY, or a profile from `ant auth login`. Tool definitions go
+    out as they are, so a tool marked "strict": true asks for strict tool use. A
+    rate limit (429) or an overload (529) is waited out as long as Anthropic asks,
+    the same way as for the OpenAI-compatible backend (with_retries)."""
 
     name = "anthropic"
 
@@ -54,12 +57,12 @@ class AnthropicBackend:
             params["tools"] = tools
         if s.effort:
             params["output_config"] = {"effort": s.effort}
-        if s.fallbacks:
-            response = self.client.beta.messages.create(
-                betas=[FALLBACK_BETA], fallbacks=s.fallbacks, **params
-            )
-        else:
-            response = self.client.messages.create(**params)
+        def send():
+            if s.fallbacks:
+                return self.client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks=s.fallbacks, **params)
+            return self.client.messages.create(**params)
+
+        response = with_retries(send)   # 429, 529 and "overloaded": wait as long as Anthropic asks
         content = [block.to_dict(exclude_none=True) for block in response.content]
         return content, response.stop_reason, response.model, _usage(response.usage)
 
@@ -120,10 +123,18 @@ def to_openai_messages(system: str | None, messages: list[dict]) -> list[dict]:
 
 
 def to_openai_tools(tools: list[dict] | None) -> list[dict] | None:
+    """The harness's tool definitions in function form. A definition marked
+    "strict": true goes out as function.strict, so a vendor with a strict mode
+    compiles its schema; one without it decides for itself what to do with it."""
     if not tools:
         return None
-    return [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
-                                              "parameters": t["input_schema"]}} for t in tools]
+    out = []
+    for t in tools:
+        function = {"name": t["name"], "description": t.get("description", ""), "parameters": t["input_schema"]}
+        if t.get("strict") is not None:
+            function["strict"] = bool(t["strict"])
+        out.append({"type": "function", "function": function})
+    return out
 
 
 def from_openai_response(data: dict, requested_model: str):
@@ -159,6 +170,60 @@ def from_openai_response(data: dict, requested_model: str):
 
 RATE_LIMIT_RETRIES = 6      # a free tier's per-minute limit clears within a minute
 MAX_WAIT_S = 90.0
+
+# A per-day quota does not clear in a minute: retrying only stalls every call. Gemini's
+# refusal names its quota metric (GenerateRequestsPerDayPerProjectPerModel-FreeTier);
+# other vendors say "per day", "daily" or "RPD".
+DAILY_QUOTA = re.compile(r"per[\s_-]*day|perday|daily|\brpd\b|requests[\s_-]*per[\s_-]*day", re.IGNORECASE)
+
+
+class DailyQuotaReached(RuntimeError):
+    """The vendor's daily quota is spent. The runner ends the run (terminal reason
+    quota), stops the sweep, and a later run of the same command picks up from there."""
+
+
+class RateLimited(RuntimeError):
+    """The vendor still refused after every retry. The runner ends the run
+    (terminal reason rate_limited), which never counts as finished, so running the
+    same command again redoes it."""
+
+
+def is_retryable(error: Exception) -> bool:
+    """A refusal worth waiting out: a rate limit (429), Anthropic's overload (529),
+    or any refusal that says the model is overloaded."""
+    status = getattr(error, "status_code", None) or getattr(getattr(error, "response", None), "status_code", None)
+    name = type(error).__name__
+    return (status in (429, 529) or "RateLimit" in name or "Overloaded" in name
+            or "overloaded" in str(error).lower())
+
+
+def with_retries(call, *, retryable=is_retryable, sleep=None):
+    """call(), retried after a retryable refusal for as long as the vendor asks
+    (retry_delay), up to RATE_LIMIT_RETRIES times. A per-day quota raises
+    DailyQuotaReached at once; a refusal that outlasts the retries, RateLimited."""
+    sleep = sleep or time.sleep
+    for attempt in range(RATE_LIMIT_RETRIES + 1):
+        try:
+            return call()
+        except Exception as exc:
+            if not retryable(exc):
+                raise
+            if is_daily_quota(exc):
+                raise DailyQuotaReached(str(exc)[:300]) from exc
+            if attempt == RATE_LIMIT_RETRIES:
+                raise RateLimited(f"still refused after {RATE_LIMIT_RETRIES} retries: {str(exc)[:200]}") from exc
+            sleep(retry_delay(exc, attempt))
+
+
+def is_daily_quota(error: Exception) -> bool:
+    """Whether a refusal is a per-day quota, from its message or its response body."""
+    response = getattr(error, "response", None)
+    body = ""
+    try:
+        body = response.text if response is not None else ""
+    except Exception:  # an unread or streamed body: the message is enough
+        body = ""
+    return bool(DAILY_QUOTA.search(f"{error} {getattr(error, 'body', '') or ''} {body}"))
 
 
 def retry_delay(error: Exception, attempt: int) -> float:
@@ -207,14 +272,9 @@ class OpenAICompatibleBackend:
                   self.max_field: s.max_tokens}
         if tools:
             params["tools"] = to_openai_tools(tools)
-        for attempt in range(RATE_LIMIT_RETRIES + 1):
-            try:
-                response = self.client.chat.completions.create(**params)
-                break
-            except self.rate_limited as exc:  # free tiers allow only a few calls a minute
-                if attempt == RATE_LIMIT_RETRIES:
-                    raise
-                time.sleep(retry_delay(exc, attempt))
+        # Free tiers allow only a few calls a minute, and so many a day (with_retries).
+        response = with_retries(lambda: self.client.chat.completions.create(**params),
+                                retryable=lambda e: isinstance(e, self.rate_limited) or is_retryable(e))
         return from_openai_response(response.model_dump(), s.model)
 
 

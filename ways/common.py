@@ -1,42 +1,13 @@
-"""Helpers the ways share: loading prompts with the shared label definitions, and
-reading the JSON answer a model gives when your code, not the model, posts."""
+"""A helper the ways share: a tool call made by code, traced."""
 
-from __future__ import annotations
-
-import json
-import re
-
-from harness.formats import LABELS
-
-_JSON = re.compile(r"\{.*\}", re.DOTALL)
+from harness.client import ToolCall
 
 
-def system_prompt(ctx, name: str) -> str:
-    """prompts/<name>, with {labels} replaced by prompts/labels.md, so every way
-    sends the same label definitions."""
-    return ctx.prompt(name).replace("{labels}", ctx.prompt("labels.md").strip())
-
-
-def parse_json(text: str) -> dict:
-    """The first {...} in a model's answer, or {} if there is none or it does not parse."""
-    match = _JSON.search(text or "")
-    if not match:
-        return {}
-    try:
-        value = json.loads(match.group(0))
-    except json.JSONDecodeError:
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
-def label_and_file(answer: dict) -> tuple[str, str]:
-    """A label from the closed set and a file, from a parsed answer. An answer
-    outside the set still gets posted, so that the run leaves one comment and fails
-    on the tracker rather than leaving nothing."""
-    label = str(answer.get("label") or "").strip().lower()
-    if label not in LABELS:
-        label = label or "unknown"
-    file = str(answer.get("file") or "none").strip()
-    if label == "question":
-        file = "none"
-    return label, file
+def code_tool(ctx, step: int, name: str, tool_input: dict) -> str:
+    """A tool call made by our code rather than the model, traced like any other."""
+    call = ToolCall(id=f"code-{name}-{step}", name=name, input=tool_input)
+    result = ctx.tools.call(name, tool_input)
+    ctx.trace.tool_call(step, call, result)
+    if result.is_error:
+        raise RuntimeError(f"{name} failed: {result.content}")
+    return result.content

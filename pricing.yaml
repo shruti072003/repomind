@@ -32,6 +32,12 @@ models:
   claude-opus-5:     {input: 5.00, output: 25.00, cache_write_5m: 6.25, cache_write_1h: 10.00, cache_read: 0.50}
   claude-opus-4-8:   {input: 5.00, output: 25.00, cache_write_5m: 6.25, cache_write_1h: 10.00, cache_read: 0.50}   # refusal fallback target
   claude-sonnet-5:   {input: 2.00, output: 10.00, cache_write_5m: 2.50, cache_write_1h: 4.00,  cache_read: 0.20}
+  # Claude Haiku 5.5 is priced by prompt length; these are its rates for prompts up to
+  # 100,000 tokens, which every request in these assignments is (over it: 0.50 and 2.50).
+  claude-haiku-5-5:  {input: 0.10, output: 0.50,  cache_write_5m: 0.125, cache_write_1h: 0.20, cache_read: 0.01, source: "https://platform.claude.com/docs/en/about-claude/pricing", read: 2026-10-11}
   claude-haiku-4-5:  {input: 1.00, output: 5.00,  cache_write_5m: 1.25, cache_write_1h: 2.00,  cache_read: 0.10}
-  gpt-4.1-mini: {input: 0.40, output: 1.60, cache_read: 0.10, source: "https://developers.openai.com/api/docs/pricing", read: 2026-10-07}
   never-stops:       {input: 0.00, output: 0.00,  cache_write_5m: 0.00, cache_write_1h: 0.00,  cache_read: 0.00}   # the scripted model; free
+
+  # Google Gemini, paid tier (use it on the free tier too: the assignments measure what a design would cost).
+  gemini-3.5-flash-lite: {input: 0.30, output: 2.50, cache_read: 0.03,  source: "https://ai.google.dev/gemini-api/docs/pricing (updated 2026-10-09)", read: 2026-10-11}
+  gemini-3.1-flash-lite: {input: 0.25, output: 1.50, cache_read: 0.025, source: "https://ai.google.dev/gemini-api/docs/pricing (updated 2026-10-09)", read: 2026-10-11}

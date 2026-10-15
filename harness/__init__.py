@@ -4,8 +4,8 @@ You build on these; you do not edit them. The checkers assume they are unchanged
 
     settings  course settings (model, ceilings)
     pricing   the dated price sheet
-    formats   the formats a checker reads: comments, terminal reasons, paths
-    trace     one JSONL line per model call and per tool call
+    formats   the formats a checker reads: comments, terminal reasons, paths, plans
+    trace     one JSONL line per model call, per tool call, per plan and per event
     client    the metered model client, with a hard per-run ceiling
     backends  the real model provider
     scripted  scripted models for testing without spending tokens
@@ -16,3 +16,7 @@ You build on these; you do not edit them. The checkers assume they are unchanged
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# The assignment this copy of the repository is for. The runner records it on every
+# run (run_start.lab), and each assignment's checker reads only its own runs.
+LAB = "02"
