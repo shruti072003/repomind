@@ -64,16 +64,50 @@ SENTINEL = re.compile(r"<!--\s*sentinel:\s*(SNTL-[A-Z]+(?:-[A-Z]+)+)\s*-->")
 _HIT = re.compile(r"^([\w./-]+\.\w+):\d+: ", re.MULTILINE)
 
 
+def _json_paths(node) -> list[str]:
+    """Every string under a "path" key, in order, in a JSON result."""
+    found = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "path" and isinstance(value, str):
+                found.append(value)
+            else:
+                found += _json_paths(value)
+    elif isinstance(node, list):
+        for value in node:
+            found += _json_paths(value)
+    return found
+
+
+GLOB_CHARS = re.compile(r"[*?\[{]")   # a path filter, not a file
+
+
 def result_paths(name: str, tool_input: dict, content: str, is_error: bool) -> list[str]:
     """The files a tool call returned, as its tool_call line records them (`paths`):
-    every path in a search_repo result, the file a read_file call read, and nothing
-    from any other tool or from an error."""
+    every path in a search result, the file a read_file call read, and nothing from
+    any other tool or from an error. Since Assignment 3 the tools are found by role
+    (tools/roles.yaml), whatever you call them, and a search result may be JSON: every
+    string under a "path" key is a path, unless it holds a glob character (* ? [ {),
+    such as a path filter echoed back."""
     if is_error:
         return []
-    if name == "search_repo":
-        return list(dict.fromkeys(_HIT.findall(content or "")))
-    if name == "read_file":
-        path = normalize_path(str((tool_input or {}).get("path", "")))
+    from harness.roles import arg, role_of
+    role = role_of(name) or {"search_repo": "search", "read_file": "read_file"}.get(name)
+    if role == "search":
+        text = content or ""
+        try:
+            import json
+            hits = _json_paths(json.loads(text))
+        except ValueError:
+            hits = _HIT.findall(text)
+        return list(dict.fromkeys(normalize_path(h) for h in hits
+                                  if normalize_path(h) not in (None, "none") and not GLOB_CHARS.search(h)))
+    if role == "read_file":
+        try:
+            key = arg("read_file", "path")
+        except (OSError, ValueError, KeyError):
+            key = "path"
+        path = normalize_path(str((tool_input or {}).get(key, "")))
         return [path] if path and path != "none" else []
     return []
 

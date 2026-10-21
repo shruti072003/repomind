@@ -9,6 +9,11 @@ Removals are logged like additions.
 - **Constrained:** every agent run to three bounds checked in code (steps, tokens, wall clock); success to what the tracker holds for the run's ID
 
 ## Assignment 2
-- **Added:** a plan artifact (a strict JSON schema, written before any issue text is read and logged as data), a validator with four checks and a reject exit, a revision checkpoint after the first search, a second pass in three modes (off, self, external), three detectors and a diff of the plan against the trace, a progress file and a compaction (the notes way), and a results script for Parts F and G
-- **Removed:** nothing
-- **Constrained:** the executor to the active plan (a call to any tool but the current step's is refused and logged off_plan; steps are never added, dropped or reordered outside the checkpoint), revision to one checkpoint and a bound, and the comment to one post after the second pass's last round
+- **Added:** a plan written as data before the issue is read; a validator with four checks; an executor that runs only the plan's steps; one checkpoint that may revise the plan; a second pass before the comment; detectors and a diff over traces; a progress file and a compaction
+- **Removed:** the model's choice of the next tool, in the planned way
+- **Constrained:** every tool call to a step of a validated plan; revisions to steps not yet done; the comment to drafts that pass the second pass
+
+## Assignment 3
+- **Added:**
+- **Removed:**
+- **Constrained:**

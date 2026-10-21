@@ -1,478 +1,312 @@
-"""Way 5, planned: RepoMind with a plan it cannot quietly abandon. This file is yours.
+"""Assignment 2's working solution, Parts B, C and D: plan, validate, execute inside the
+boundary, revise at one checkpoint, and a second pass before posting.
+It ships in Assignment 3's starter in place of your own Assignment 2 code, changed in
+two ways only: it finds each tool by its role in tools/roles.yaml (harness.roles), so
+a tool you rename still runs, and it reads a search result as text or as JSON
+(harness.formats.result_paths). The plan rule is still Assignment 2's, the comment
+last; a PR step runs like any other step, unskipped, until Part C.
 
-Assignment 2, Parts B, C and D. Like every way, run(ctx) -> None (see ways/__init__.py):
+The boundary: the executor runs the plan's steps in order and nothing else. Where a
+step's arguments are "$fill", one model call fills them, offered that step's tool
+alone; a call to any other tool is refused, traced as off_plan, and never runs.
+Two tries without an on-plan call halt the run as escalated.
 
-    python run.py --way planned --set dev
-    python run.py --way planned --critique self --set dev      # or external; off is the default
+The planner's output is checked against agent/plan_schema.json (harness.schema)
+before the four checks, and so is the rule that its last step is the comment: a
+vendor can accept "strict" and not enforce it, and a plan with no comment step
+passes all four checks and posts nothing. A plan that breaks either is rejected
+like one that fails a check.
 
-The run, in order (checks/FORMATS.md, section 10):
+The checkpoint, a check in code: after the first search step, and after any search
+step a revision added or changed, until MAX_REVISIONS is spent, the search returned
+at least one source file: a .ts or .tsx file under src/, not only documentation
+(README.md, CHANGELOG.md, docs/) or translations (src/i18n/*.json). A revision never
+changes a step that is done; it may change a failed step, which then runs again.
 
-  1. Plan: agent.plan.make_plan(ctx.client, ctx.issue_number, ctx.tools.schemas,
-     trace=ctx.trace). The planner never sees the issue.
-  2. Check, then validate. First the plan against agent/plan_schema.json, with
-     harness.schema.errors (a vendor may accept "strict" and not enforce it), and
-     that its last step is post_comment (a plan without one passes the four checks
-     and posts nothing); a plan that breaks either writes
-     ctx.trace.event("schema", errors=...). Then agent.validator.validate(plan). A
-     plan that fails any of these is rejected and re-planned, at most MAX_REPLANS
-     times; then the run escalates: ctx.trace.end("escalated", detail), no tool
-     call, nothing posted.
-  3. Log: ctx.trace.plan(1, plan), before the first tool call.
-  4. Execute the steps in order, each tool call through ctx.call_tool, naming the
-     plan step it runs for: ctx.call_tool(n, tool, args, plan_step=step["id"]). Where a step
-     has arguments marked "$fill", one model call fills them in: offer it that
-     step's tool alone, and trace it with ctx.trace.model_call(n,
-     response, purpose="execute"). Act on the tool calls a response holds,
-     whatever its stop_reason says. The executor may run, retry or halt a step; it
-     may not add, drop or reorder one. A call that is not the current step's tool
-     never runs: refuse it and write ctx.trace.event("off_plan", step=..., tool=...).
-  5. Part C: revise only at one checkpoint, after a search step: the first search
-     step, and any search step a revision added or changed, until MAX_REVISIONS is
-     spent; and only when the check there fails (a check in code, not in a prompt,
-     such as "the search returned at least one source file, not only documentation
-     or translations"): revise_plan, which never changes a step that is done but may
-     change a failed one to retry it, then check the new version against the schema
-     and validate it, write
-     ctx.trace.event("revision", checkpoint=..., version=..., valid=...), and log a
-     valid one with ctx.trace.plan(version, plan). A revision that fails the
-     validator never runs, and counts against the bound.
-  6. Part D: before post_comment, the second pass, in the mode ctx.critique names
-     (off, self or external), at most MAX_ROUNDS rounds. A round checks the
-     current draft (agent.critique.verify, or agent.critique.self_critique) and
-     writes ctx.trace.event("critique", round=..., mode=..., result="pass" or
-     "fail", reason=..., changed=..., draft=...). A draft that fails, with a round
-     left, is rewritten by one model call given the reason, traced with
-     purpose="critique", and the next round checks the new draft. A draft still
-     failing in the last round is held: not posted, and the run ends escalated.
-     Nothing is posted until the last round, and a run posts one comment at most.
+Part G's ways/notes.py extends this file without changing it: it subclasses
+Executor and overrides its hooks, record() (after every step), context() (what
+every executor call sees) and the class attribute critique, and asks its questions
+once run() has returned, however the run ended.
 
-The comment is Assignment 1's: two lines, label: and file: (section 1). A run that
-finishes its plan can leave its ending to the runner, which writes completed.
-
-Part G's ways/notes.py extends this way without changing it, so build this one with
-hooks it can override: for example an executor class whose methods run after every
-step, build what each model call sees, and run before the comment.
-
-The checker reads MAX_REPLANS, MAX_REVISIONS and MAX_ROUNDS from this module, and
-runs this way against scripted models (harness/scripted.py). You can run them too,
-free:
-
-    python run.py --way planned --backend harness.scripted:AlwaysInvalidPlanner --set dev
-    python run.py --way planned --backend harness.scripted:OffPlanExecutor --set dev
-    python run.py --way planned --critique external --backend harness.scripted:DraftNamesUnseenFile --set dev
+The second pass, before the comment, in ctx.critique's mode: external runs
+agent.critique.verify, code; self asks the model with agent.critique.self_critique.
+A failing draft with a round left is rewritten by one call; a draft still failing
+in the last round is held, and the run escalates. One comment, after the last round.
 """
 
 from __future__ import annotations
 
+import copy
 import json
+import re
 
 from agent.critique import self_critique, verify
-from agent.plan import load_schema, make_plan, revise_plan
+from agent.diff import step_args
+from agent.plan import SCHEMA, make_plan, revise_plan
 from agent.validator import validate
-from harness.formats import FILL, format_triage_comment, normalize_path, parse_triage_comment, result_paths
+from harness.formats import FILL, format_triage_comment, parse_triage_comment, result_paths
+from harness.roles import ROLES, arg, tool_for
 from harness.schema import errors as schema_errors
 
-MAX_REPLANS = 2        # Part B: re-plans after a rejected plan before you escalate; say why in your report
-MAX_REVISIONS = 2      # Part C: revisions a run (at least 1), accepted and rejected alike; say why in your report
-MAX_ROUNDS = 2         # Part D: second-pass rounds a run, 1 or 2, the same in both modes
-
-MAX_ATTEMPTS = 2       # tries at one step whose arguments the model fills in: the first, and one retry
-ISSUE_TOOLS = ("read_issue", "post_comment")   # tools whose `number` must be this run's issue
-CHECKPOINT = "after_search"
-SEARCH_CAP, SEARCH_DEFAULT = 20, 10   # search_repo's hard cap on hits, and its default
-EVIDENCE_CHARS = 4000  # how much of one step's result the second pass sees
+MAX_REPLANS = 2       # three planner calls in all; a fourth on the same request is the same coin, so a person looks
+MAX_REVISIONS = 2     # a repair of the first search, and one more if the repair also finds nothing
+MAX_ROUNDS = 2        # check, rewrite once, check again: slide 43's limit, the same in both modes
+MAX_FILL_TRIES = 2    # a step the model will not fill on plan, twice, halts the run
+CHECKPOINT = "after_first_search"
+SOURCE = re.compile(r"^src/(?!i18n/).+\.tsx?$")   # code, not documentation or translations
+CONTEXT_CHARS = 6000  # of each earlier result, in a fill call
 
 
-# -- reading a plan ------------------------------------------------------------------
-
-def step_args(step: dict) -> dict:
-    """A step's arguments as a dict, from args_json (our schema) or args (the fixtures)."""
-    if "args_json" in step:
-        return json.loads(step["args_json"])
-    return dict(step.get("args") or {})
+def role(name: str | None) -> str | None:
+    """The role a step's tool plays (tools/roles.yaml), or None."""
+    return next((r for r in ROLES if tool_for(r) == name), None)
 
 
-def is_fill(value) -> bool:
-    """An argument the executor fills in. The planner sometimes writes "$fill" inside a
-    template ("label: $fill\\nfile: $fill"); a value with no fixed meaning is filled whole."""
-    return isinstance(value, str) and FILL in value
-
-
-def plan_errors(plan: dict) -> list[str]:
-    """Everything that makes a plan unrunnable before the four checks: the schema, an
-    args_json that is not a JSON object, and the rule that it ends with its one post_comment."""
-    if (plan.get("meta") or {}).get("error"):
-        return [plan["meta"]["error"]]
-    body = {k: v for k, v in plan.items() if k != "meta"}
-    found = schema_errors(body, load_schema())
-    if found:
-        return found
-    steps = plan["steps"]
-    for i, step in enumerate(steps):
-        try:
-            if not isinstance(step_args(step), dict):
-                found.append(f"steps[{i}].args_json: not a JSON object")
-        except json.JSONDecodeError as exc:
-            found.append(f"steps[{i}].args_json: not valid JSON ({exc.msg})")
-    if not steps or steps[-1].get("tool") != "post_comment":
-        found.append("the last step is not post_comment")
-    if sum(1 for s in steps if s.get("tool") == "post_comment") > 1:
-        found.append("more than one post_comment step: a run posts one comment")
-    return found
-
-
-def is_source(path: str) -> bool:
-    """Source code: a .ts or .tsx file under src/. Not docs, changelogs, translations or tests."""
-    return path.startswith("src/") and path.endswith((".ts", ".tsx"))
-
-
-def search_check(record: dict) -> str | None:
-    """The checkpoint's check, in code: None when it passes, else why it failed, in
-    words built from counts and paths only (the reviser sees this; never a query)."""
-    if record["status"] != "done":
-        return f"step {record['id']} (search_repo) failed: {record['error_code']}, {record['count'] or 0} results"
-    if not any(is_source(p) for p in record["paths"]):
-        return (f"step {record['id']} (search_repo) returned {record['count']} hits, none of them in a source "
-                f"file (.ts or .tsx under src/): only {', '.join(record['paths'][:6])}")
-    limit = int((record["args"] or {}).get("max_results", SEARCH_DEFAULT))
-    if record["count"] >= min(limit, SEARCH_CAP):
-        return (f"step {record['id']} (search_repo) was cut off at {record['count']} hits, in path order, "
-                f"so the term is too common to point anywhere: it matched {len(record['paths'])} files, "
-                f"first {', '.join(record['paths'][:4])}")
-    return None
-
-
-def explain_failures(failures: list[dict]) -> list[str]:
-    what = {1: "names a tool that is not in the tool list",
-            2: "depends on a step that is not before it",
-            3: "has no tool or no expected_result",
-            4: "the plan has no steps, or more than the step limit"}
-    return [f"step {f['step']}: {what[f['check']]}" if f["step"] is not None else what[4] for f in failures]
-
-
-# -- the executor ----------------------------------------------------------------------
-
-class Escalate(Exception):
-    """The run hands the issue to a person: trace.end("escalated", detail), nothing posted."""
-
-
-class Executor:
-    """Plan, validate, log, then run the plan's steps in order and nothing else.
-
-    Hooks a subclass (ways/notes.py) overrides, each a no-op or a default here:
-      history(step)          what the fill call sees besides the step itself
-      extra_context()        text added to every executor call
-      after_step(step, rec)  runs after every step, done or failed
-      before_draft()         runs just before the comment is drafted
-      before_end(reason)     runs once, just before the run ends, however it ends
-    and two that Parts C and D fill in:
-      checkpoint(step, rec)  after a search step: may revise the plan
-      second_pass(draft)     before posting: the draft to post, or None to hold it
-    """
-
-    prompt_file = "executor.md"
-
-    def __init__(self, ctx):
-        self.ctx = ctx
-        self.trace = ctx.trace
-        self.tools = {t["name"]: t for t in ctx.tools.schemas}
-        self.n = 0                    # the step number of the most recent model call
-        self.plan = None
-        self.version = 0
-        self.results = {}             # step id -> {"tool", "input", "content", "is_error"}
-        self.step_results = []        # checks/FORMATS.md, section 10.3
-        self.calls_made = set()       # (tool, input) already run: never run one twice
-        self.ended = False
-        self.search_paths = []        # every path a search returned, in order
-        self.revisions = 0            # revision attempts, accepted and rejected alike
-        self.watch = set()            # search step ids the checkpoint checks after they run
-
-    # -- the run -----------------------------------------------------------------------
-    def run(self) -> None:
-        try:
-            self.plan = self.make_valid_plan()
-            self.version = 1
-            self.trace.plan(1, self.plan)
-            first = next((s for s in self.plan["steps"] if s["tool"] == "search_repo"), None)
-            self.watch = {first["id"]} if first else set()
-            while (step := self.next_step()) is not None:
-                self.run_step(step)
-        except Escalate as exc:
-            self.finish("escalated", str(exc))
-            return
-        self.finish("completed")
-
-    def finish(self, reason: str, detail: str = "") -> None:
-        if self.ended:
-            return
-        self.ended = True
-        self.before_end(reason)
-        if reason == "escalated":
-            self.trace.end("escalated", detail)
-        # A finished plan leaves its ending to the runner, which writes completed.
-
-    # -- planning: the reject exit ----------------------------------------------------
-    def make_valid_plan(self) -> dict:
-        rejected = None
-        for attempt in range(MAX_REPLANS + 1):
-            plan = make_plan(self.ctx.client, self.ctx.issue_number, self.ctx.tools.schemas,
-                             trace=self.trace, rejected=rejected)
-            problems = plan_errors(plan)
-            if problems:
-                self.trace.event("schema", errors=problems, attempt=attempt + 1)
-                rejected = problems
-                continue
-            result = validate(plan)
-            if not result["valid"]:
-                self.trace.event("plan_rejected", attempt=attempt + 1, failures=result["failures"])
-                rejected = explain_failures(result["failures"])
-                continue
-            return plan
-        raise Escalate(f"no valid plan after {MAX_REPLANS + 1} planner calls")
-
-    def next_step(self):
-        return next((s for s in self.plan["steps"] if s.get("status", "pending") == "pending"), None)
-
-    # -- one step ----------------------------------------------------------------------
-    def run_step(self, step: dict) -> None:
-        sid, tool = step["id"], step["tool"]
-        args = step_args(step)
-        fills = [k for k, v in args.items() if is_fill(v)]
-        if tool == "post_comment":
-            self.before_draft()
-        attempts = MAX_ATTEMPTS if fills else 1
-        problem, called = None, None     # called: the record of this step's latest tool call
-        for _ in range(attempts):
-            tool_input, problem = self.fill(step, args, fills, problem) if fills else (args, None)
-            if problem is None:
-                problem = self.check_input(tool, tool_input)
-            if problem is None and tool == "post_comment":
-                draft = tool_input.get("body", "")
-                final = self.second_pass(draft)
-                if final is None:
-                    raise Escalate("the comment draft still failed the second pass at its bound")
-                tool_input = {**tool_input, "body": final}
-            if problem is None:
-                called = self.call(step, tool_input)
-                if called["status"] == "done":
-                    break
-                problem = f"{called['error_code']}: {json.dumps(tool_input)} returned {called['content'][:200]!r}"
-        record = called if called is not None else self.failed_record(step, problem)
-        if called is not None and called["status"] == "done":
-            problem = None
-        step["status"] = record["status"]
-        self.after_step(step, record)
-        revised = False
-        if tool == "search_repo" and called is not None:   # only after a search call, the step's last tool call
-            revised = self.checkpoint(step, record)
-        if record["status"] == "failed":
-            # Only a revision that changed the failed step (now pending again) or replaced
-            # it lets the run go on; otherwise a later step would run without it.
-            now = next((s for s in self.plan["steps"] if s["id"] == sid), None)
-            if not revised or (now is not None and now.get("status") != "pending"):
-                raise Escalate(f"step {sid} ({tool}) could not run: {problem}")
-
-    def fill(self, step: dict, args: dict, fills: list[str], problem):
-        """One model call fills the step's "$fill" arguments, offered that step's tool alone.
-        A call to any other tool is refused, never runs, and is written as off_plan."""
-        self.n += 1
-        response = self.ctx.client.create(system=self.ctx.prompt(self.prompt_file),
-                                          messages=[{"role": "user", "content": self.fill_request(step, args, fills, problem)}],
-                                          tools=[self.tools[step["tool"]]])
-        self.trace.model_call(self.n, response, purpose="execute")
-        chosen = None
-        for call in response.tool_calls:      # acted on whatever stop_reason says
-            if call.name != step["tool"]:
-                self.trace.event("off_plan", step=step["id"], tool=call.name, input=call.input)
-            elif chosen is None:
-                chosen = call
-        if chosen is None:
-            return None, (f"off_plan: you called {response.tool_calls[0].name}, not {step['tool']}"
-                          if response.tool_calls else "no_call: you did not call the tool")
-        filled = dict(args)
-        for key in fills:
-            value = chosen.input.get(key)
-            if value is None or (isinstance(value, str) and (not value.strip() or FILL in value)):
-                return None, f"unfilled: you did not fill in {key}"
-            filled[key] = value
-        return filled, None
-
-    def fill_request(self, step: dict, args: dict, fills: list[str], problem) -> str:
-        fixed = {k: v for k, v in args.items() if k not in fills}
-        parts = [f"Issue #{self.ctx.issue_number}."]
-        parts += self.history(step)
-        parts.append(f"The step to run now, step {step['id']}: {step['action']}\n"
-                     f"Expected result: {step['expected_result']}\n"
-                     f"Tool: {step['tool']}. Fixed arguments, keep them as they are: {json.dumps(fixed)}\n"
-                     f"Arguments to fill in: {', '.join(fills)}")
-        if problem:
-            parts.append(f"Your last try at this step did not work: {problem}. Try something different.")
-        extra = self.extra_context()
-        if extra:
-            parts.append(extra)
-        return "\n\n".join(parts)
-
-    def check_input(self, tool: str, tool_input: dict):
-        """Check filled-in arguments against the named tool's schema before the call."""
-        found = schema_errors(tool_input, self.tools[tool]["input_schema"])
-        if found:
-            return "bad_args: " + "; ".join(found)
-        if tool in ISSUE_TOOLS and tool_input.get("number") != self.ctx.issue_number:
-            return f"bad_args: number must be this issue, {self.ctx.issue_number}"
-        if tool == "read_file" and normalize_path(str(tool_input.get("path"))) not in self.seen():
-            return (f"bad_args: {tool_input.get('path')} was not returned by any search in this run; "
-                    f"read one of: {', '.join(self.seen()[:20])}")
-        if (tool, json.dumps(tool_input, sort_keys=True)) in self.calls_made:
-            return f"repeat: {tool} {json.dumps(tool_input)} already ran in this run; choose different arguments"
-        return None
-
-    def seen(self) -> list[str]:
-        """Every path this run's searches returned so far, in order."""
-        return self.search_paths
-
-    def call(self, step: dict, tool_input: dict) -> dict:
-        tool = step["tool"]
-        self.calls_made.add((tool, json.dumps(tool_input, sort_keys=True)))
-        result = self.ctx.call_tool(self.n, tool, tool_input, plan_step=step["id"])
-        paths = result_paths(tool, tool_input, result.content, result.is_error)
-        if tool == "search_repo":
-            self.search_paths += [p for p in paths if p not in self.search_paths]
-        hits = [l for l in result.content.splitlines() if l.strip()] if paths else []
-        count = len(hits) if tool == "search_repo" else None
-        if result.is_error:
-            code = "not_found" if "no such file" in result.content or "not found" in result.content else "tool_error"
-        elif tool == "search_repo" and not paths:
-            code = "no_matches"
-        else:
-            code = None
-        record = {"id": step["id"], "tool": tool, "status": "failed" if code else "done", "count": count,
-                  "paths": paths, "error_code": code, "args": tool_input, "content": result.content}
-        self.results[step["id"]] = record
-        self.record(record)
-        return record
-
-    def failed_record(self, step: dict, problem: str) -> dict:
-        record = {"id": step["id"], "tool": step["tool"], "status": "failed", "count": None, "paths": [],
-                  "error_code": (problem or "failed").split(":")[0], "args": None, "content": problem or ""}
-        self.record(record)
-        return record
-
-    def record(self, record: dict) -> None:
-        """One entry per step that has run, latest attempt, in the order they ran (section 10.3)."""
-        entry = {k: record[k] for k in ("id", "tool", "status", "count", "paths", "error_code", "args")}
-        self.step_results = [r for r in self.step_results if r["id"] != record["id"]] + [entry]
-
-    # -- hooks -------------------------------------------------------------------------
-    def history(self, step: dict) -> list[str]:
-        """The issue, and the results of the steps this one depends on, directly or not:
-        what the plan says the step uses."""
-        by_id = {s["id"]: s for s in self.plan["steps"]}
-        needed, todo = set(), list(step.get("depends_on") or [])
-        while todo:
-            sid = todo.pop()
-            if sid not in needed and sid in by_id:
-                needed.add(sid)
-                todo += by_id[sid].get("depends_on") or []
-        parts = []
-        for sid, rec in self.results.items():
-            if rec["tool"] == "read_issue" and rec["status"] == "done":
-                parts.append(f"The issue, as read_issue returned it:\n{rec['content']}")
-        for sid, rec in self.results.items():
-            if sid in needed and rec["tool"] != "read_issue":
-                parts.append(f"Result of step {sid} ({rec['tool']} {json.dumps(rec['args'])}):\n{rec['content']}")
-        return parts
-
-    def extra_context(self) -> str:
-        return ""
-
-    def after_step(self, step: dict, record: dict) -> None:
-        pass
-
-    def before_draft(self) -> None:
-        pass
-
-    def before_end(self, reason: str) -> None:
-        pass
-
-    # -- Part C: the one checkpoint ---------------------------------------------------
-    def checkpoint(self, step: dict, record: dict) -> bool:
-        """After the first search, and after any search a revision added or changed: check
-        in code, and revise only if the check fails and the bound allows. True when a
-        valid revision was adopted."""
-        if step["id"] not in self.watch:
-            return False
-        self.watch.discard(step["id"])
-        reason = search_check(record)
-        if reason is None or self.revisions >= MAX_REVISIONS:
-            return False
-        self.revisions += 1
-        version = self.version + 1
-        new = revise_plan(self.ctx.client, self.plan, self.step_results, trace=self.trace, reason=reason)
-        problems = plan_errors(new)
-        failures = [] if problems else validate(new)["failures"]
-        valid = not problems and not failures
-        self.trace.event("revision", checkpoint=CHECKPOINT, version=version, valid=valid,
-                         reason=reason, errors=problems, failures=failures)
-        if not valid:
-            return False
-        old = {s["id"]: {k: v for k, v in s.items() if k != "status"} for s in self.plan["steps"]}
-        self.watch |= {s["id"] for s in new["steps"] if s["tool"] == "search_repo" and s["status"] == "pending"
-                       and old.get(s["id"]) != {k: v for k, v in s.items() if k != "status"}}
-        self.plan, self.version = new, version
-        self.trace.plan(version, new)
-        return True
-
-    # -- Part D: the second pass --------------------------------------------------------
-    def mode(self) -> str:
-        return self.ctx.critique
-
-    def second_pass(self, draft: str):
-        """At most MAX_ROUNDS rounds; the draft to post, or None to hold it."""
-        mode = self.mode()
-        if mode == "off":
-            return draft
-        for round_ in range(1, MAX_ROUNDS + 1):
-            if mode == "external":
-                result = verify(draft, self.ctx)
-                passed, reason = result["passed"], "; ".join(result["reasons"]) or None
-            else:
-                self.n += 1
-                result = self_critique(self.ctx.client, draft, self.evidence(), trace=self.trace, step=self.n)
-                passed, reason = result["decision"] == "accept", result["reason"]
-            new, changed = draft, False
-            if not passed and round_ < MAX_ROUNDS:
-                new = self.rewrite(draft, reason)
-                changed = new.strip() != draft.strip()
-            self.trace.event("critique", round=round_, mode=mode, result="pass" if passed else "fail",
-                             reason=None if passed else reason, changed=changed, draft=draft)
-            if passed:
-                return draft
-            draft = new
-        return None
-
-    def rewrite(self, draft: str, reason: str) -> str:
-        evidence = self.evidence()
-        self.n += 1
-        user = (f"The issue:\n{evidence['issue'] or '(not read)'}\n\n"
-                f"What the run found, step by step:\n{json.dumps(evidence['steps'], indent=1)}\n\n"
-                f"The draft:\n{draft}\n\nThe reviewer's reason to rewrite it: {reason}")
-        response = self.ctx.client.create(system=self.ctx.prompt("rewrite.md"),
-                                          messages=[{"role": "user", "content": user}])
-        self.trace.model_call(self.n, response, purpose="critique")
-        label, file = parse_triage_comment(response.text)
-        if label and file:
-            return format_triage_comment(label, file)
-        return response.text.strip() or draft
-
-    def evidence(self) -> dict:
-        """What the second pass reads: the issue, and every step's result so far."""
-        issue = next((r["content"] for r in self.results.values() if r["tool"] == "read_issue"
-                      and r["status"] == "done"), None)
-        steps = [{"step": r["id"], "tool": r["tool"], "input": r["args"], "status": r["status"],
-                  "paths": r["paths"], "result": r["content"][:EVIDENCE_CHARS]}
-                 for r in self.results.values() if r["tool"] != "read_issue"]
-        return {"issue": issue, "steps": steps}
+def allows_null(spec: dict) -> bool:
+    """Whether a property's schema takes null: "type": [..., "null"], or a null branch."""
+    kind = spec.get("type")
+    return ("null" in kind if isinstance(kind, list) else kind == "null") or any(
+        isinstance(b, dict) and allows_null(b) for b in spec.get("anyOf") or spec.get("oneOf") or [])
 
 
 def run(ctx) -> None:
-    Executor(ctx).run()
+    plan = plan_until_valid(ctx)
+    if plan is None:
+        return
+    ctx.trace.plan(1, plan)
+    Executor(ctx, plan).run()
+
+
+def schema_check(ctx, plan: dict, version: int) -> list[dict]:
+    """The plan as the planner's tool returned it, against agent/plan_schema.json. A
+    failure is written as a schema line, and comes back as failures for a re-plan."""
+    problems = schema_errors({k: v for k, v in plan.items() if k != "meta"}, SCHEMA)
+    steps = plan.get("steps") or []
+    if not steps or not isinstance(steps[-1], dict) or role(steps[-1].get("tool")) != "comment":
+        problems.append(f"the plan's last step is not the comment tool, {tool_for('comment')}: the comment "
+                        "comes last")
+    if problems:
+        ctx.trace.event("schema", version=version, errors=problems[:20])
+    return [{"step": None, "check": "schema", "error": e} for e in problems[:5]]
+
+
+def plan_until_valid(ctx) -> dict | None:
+    """The reject exit: re-plan up to MAX_REPLANS times, then escalate. Never execute a rejected plan."""
+    failures = None
+    for attempt in range(1, MAX_REPLANS + 2):
+        plan = make_plan(ctx.client, ctx.issue_number, ctx.tools.schemas, trace=ctx.trace, failures=failures)
+        broken = schema_check(ctx, plan, 1)
+        if broken:                                # rejected before the four checks: it never runs
+            failures = broken
+            continue
+        verdict = validate(plan)
+        ctx.trace.event("validation", version=1, attempt=attempt, valid=verdict["valid"],
+                        failures=verdict["failures"])
+        if verdict["valid"]:
+            return plan
+        failures = verdict["failures"]
+    ctx.trace.end("escalated", detail=f"no valid plan in {MAX_REPLANS + 1} attempts; last failures {failures}")
+    return None
+
+
+class Executor:
+    critique = True   # the notes way turns the second pass off
+
+    def __init__(self, ctx, plan: dict):
+        self.ctx = ctx
+        self.plan = copy.deepcopy(plan)
+        self.version = 1
+        self.results: list[dict] = []    # step_results (checks/FORMATS.md, section 10.3), in the order steps ran
+        self.outputs: dict[str, str] = {}  # each step's tool output, for later calls; never shown to the reviser
+        self.calls = 0                   # execute and critique calls so far: the step number of the next lines
+        self.revisions = 0
+        self.revised: set[str] = set()   # ids of steps a revision added or changed: the checkpoint follows them
+        self.ran: set[str] = set()       # ids of steps that ran and are not to run again
+
+    # -- the plan, in order ------------------------------------------------------------
+    def next_step(self) -> dict | None:
+        return next((s for s in self.plan.get("steps") or [] if str(s.get("id")) not in self.ran), None)
+
+    def run(self) -> None:
+        while True:
+            step = self.next_step()
+            if step is None:
+                return                            # the plan is finished; the runner writes completed
+            if role(step.get("tool")) == "comment":
+                if not self.comment(step):
+                    return
+                continue
+            first = not any(role(r["tool"]) == "search" for r in self.results)
+            result = self.run_step(step)
+            if result is None:
+                return                            # halted, and ended escalated
+            if role(step.get("tool")) == "search" and (first or str(step.get("id")) in self.revised):
+                self.checkpoint(CHECKPOINT, any(SOURCE.match(p) for p in result.get("paths") or []))
+
+    # -- one step ------------------------------------------------------------------------
+    def run_step(self, step: dict) -> dict | None:
+        tool, args = step.get("tool"), step_args(step)
+        if not tool:
+            return self.record(step, args, None, "no_tool")
+        args = self.filled(step, args)
+        if args is None:
+            return None
+        result = self.ctx.call_tool(self.calls, tool, args, plan_step=step.get("id"))
+        return self.record(step, args, result)
+
+    def filled(self, step: dict, args: dict) -> dict | None:
+        to_fill = [k for k, v in args.items() if v == FILL]
+        if not to_fill:
+            return args
+        filled = self.fill(step, args, to_fill)
+        if filled is None:
+            self.record(step, args, None, "off_plan")
+            self.ctx.trace.end("escalated", detail=f"step {step.get('id')}: no on-plan call in {MAX_FILL_TRIES} tries")
+        return filled
+
+    def fill(self, step: dict, args: dict, keys: list[str], *, system: str = "executor.md",
+             purpose: str = "execute", note: str = "") -> dict | None:
+        """One model call fills a step's "$fill" arguments, offered the step's tool alone. It
+        keeps every argument the model gave that the schema knows, the ones the plan never
+        mentioned included, and a null where the schema allows one (Part A's required and
+        nullable fields); the plan's own values win."""
+        schema = next((t for t in self.ctx.tools.schemas if t["name"] == step["tool"]), None)
+        if schema is None:
+            return None
+        fixed = {k: v for k, v in args.items() if v != FILL}
+        props = (schema.get("input_schema") or {}).get("properties") or {}
+        nullable = {k for k, s in props.items() if isinstance(s, dict) and allows_null(s)}
+        for _ in range(MAX_FILL_TRIES):
+            self.calls += 1
+            response = self.ctx.client.create(system=self.ctx.prompt(system), tools=[schema],
+                                              messages=[{"role": "user", "content": self.fill_request(step, fixed, keys, note)}])
+            self.ctx.trace.model_call(self.calls, response, purpose=purpose)
+            for call in response.tool_calls:
+                if call.name != step["tool"]:
+                    self.refuse(step, call)       # the boundary: never run, always traced
+                    continue
+                filled = {**{k: v for k, v in call.input.items() if k in props}, **fixed}   # the plan's values win
+                if any(k not in filled or filled[k] in ("", FILL) or (filled[k] is None and k not in nullable)
+                       for k in keys):
+                    continue
+                if role(step["tool"]) == "comment":
+                    body = arg("comment", "body")
+                    label, file = parse_triage_comment(str(filled[body]))
+                    filled[body] = format_triage_comment(label or "bug", file)
+                return filled
+        return None
+
+    def refuse(self, step: dict, call) -> None:
+        self.ctx.trace.event("off_plan", step=step.get("id"), tool=call.name, input=call.input, version=self.version)
+
+    def context(self) -> list[str]:
+        """What the run has gathered so far, one block per step, for a fill or a critique."""
+        return [f"## Step {r['id']}, {r['tool']}, {r['status']}\n{self.outputs.get(str(r['id']), '')[:CONTEXT_CHARS]}"
+                for r in self.results]
+
+    def fill_request(self, step: dict, fixed: dict, keys: list[str], note: str = "") -> str:
+        parts = [f"Triage issue #{self.ctx.issue_number}. You are running step {step.get('id')} of a fixed "
+                 f"plan: {step.get('action')}. Call {step['tool']} once. Fill in: {', '.join(keys)}. "
+                 f"The plan fixes: {json.dumps(fixed)}."]
+        if role(step["tool"]) == "comment":
+            parts.append("The comment's first two lines must be:\nlabel: <bug | feature | question | docs>\n"
+                         "file: <path relative to the repository root, or none>")
+        if note:
+            parts.append(note)
+        return "\n\n".join(parts + self.context())
+
+    def record(self, step: dict, args: dict, result, error: str | None = None) -> dict:
+        tool = step.get("tool")
+        text = result.content if result is not None else ""
+        count, paths = None, []
+        if result is not None and role(tool) in ("search", "read_file"):
+            paths = result_paths(tool, args, text, result.is_error)
+            count = len(paths) if role(tool) == "search" and not result.is_error else None
+        if error is None and result is not None and result.is_error:
+            error = "not_found" if "no such file" in text else "tool_error"
+        if error is None and role(tool) == "search" and not count:
+            error = "no_matches"
+        entry = {"id": step.get("id"), "tool": tool, "status": "failed" if error else "done", "count": count,
+                 "paths": paths, "error_code": error, "args": args}
+        self.results.append(entry)
+        self.ran.add(str(step.get("id")))
+        self.outputs[str(step.get("id"))] = text
+        for s in self.plan.get("steps") or []:
+            if str(s.get("id")) == str(step.get("id")):
+                s["status"] = entry["status"]
+        return entry
+
+    # -- revision, at the checkpoint whose check failed --------------------------------------
+    def checkpoint(self, name: str, ok: bool) -> bool:
+        """True when a new version is now active."""
+        if ok or self.revisions >= MAX_REVISIONS:
+            return False
+        self.revisions += 1
+        proposed = revise_plan(self.ctx.client, self.plan, self.results, trace=self.ctx.trace)
+        broken = schema_check(self.ctx, proposed, self.version + 1)
+        verdict = {"valid": False, "failures": broken} if broken else validate(proposed)
+        self.ctx.trace.event("revision", checkpoint=name, version=self.version + 1, valid=verdict["valid"],
+                             failures=verdict["failures"])
+        if not verdict["valid"]:
+            return False                          # rejected: it never runs, and it counted against the bound
+        before = {str(s.get("id")): {k: v for k, v in s.items() if k != "status"} for s in self.plan.get("steps") or []}
+        changed = {str(s.get("id")) for s in proposed.get("steps") or []
+                   if before.get(str(s.get("id"))) != {k: v for k, v in s.items() if k != "status"}}
+        self.revised |= changed
+        failed = {str(r["id"]) for r in self.results if r["status"] == "failed"}
+        done = {str(r["id"]) for r in self.results if r["status"] == "done"}
+        self.ran -= (changed & failed) - done      # a failed step the revision changed runs again
+        self.version += 1
+        self.plan = proposed
+        self.ctx.trace.plan(self.version, proposed)
+        return True
+
+    # -- the comment, and the second pass before it ----------------------------------------------
+    def comment(self, step: dict) -> bool:
+        """Draft, run the second pass, then post once. False when the run has ended."""
+        draft = self.filled(step, step_args(step))
+        if draft is None:
+            return False
+        final = self.second_pass(step, draft) if self.critique else draft
+        if final is None:
+            self.record(step, draft, None, "held")
+            self.ctx.trace.end("escalated", detail=f"the draft still failed the second pass after {MAX_ROUNDS} rounds")
+            return False
+        self.record(step, final, self.ctx.call_tool(self.calls, step["tool"], final, plan_step=step.get("id")))
+        return True
+
+    def evidence(self) -> dict:
+        issue = next((self.outputs.get(str(r["id"]), "") for r in self.results if role(r["tool"]) == "read_issue"), "")
+        return {"issue": issue, "results": self.context()}
+
+    def second_pass(self, step: dict, args: dict) -> dict | None:
+        mode = self.ctx.critique
+        if mode not in ("self", "external"):
+            return args
+        body = arg("comment", "body")
+        for round_ in range(1, MAX_ROUNDS + 1):
+            draft = args[body]
+            if mode == "external":
+                verdict = verify(draft, self.ctx)
+            else:
+                self.calls += 1
+                v = self_critique(self.ctx.client, draft, self.evidence(), self.ctx.trace, step=self.calls)
+                verdict = {"passed": v["decision"] == "accept", "reasons": [v["reason"]] if v.get("reason") else []}
+            reason = "; ".join(verdict["reasons"]) or None
+            changed = False
+            if not verdict["passed"] and round_ < MAX_ROUNDS:
+                rewritten = self.rewrite(step, args, reason or "the critic asked for a revision")
+                if rewritten is not None:
+                    changed = rewritten[body] != draft
+                    args = rewritten
+            self.ctx.trace.event("critique", round=round_, mode=mode, result="pass" if verdict["passed"] else "fail",
+                                 reason=reason, changed=changed, draft=draft)
+            if verdict["passed"]:
+                return args
+        return None                               # still failing in the last round: held
+
+    def rewrite(self, step: dict, args: dict, reason: str) -> dict | None:
+        """One model call rewrites the draft with the reason, offered the comment tool alone."""
+        body = arg("comment", "body")
+        note = f"Rewrite the draft. The draft:\n\n{args[body]}\n\nWhy it must change: {reason}"
+        return self.fill(step, {**args, body: FILL}, [body], system="rewrite.md", purpose="critique", note=note)

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "source": "Lecture 2, slide 18: the plan a model wrote for the export bug, with the fields the slide leaves out (depends_on, expected_result, and its own tool list) added",
+    "source": "Lecture 2, slide 19: the plan a model wrote for the export bug, with the fields the slide leaves out (depends_on, expected_result, and its own tool list) added",
     "model": null,
     "prompt": null,
     "tools": [

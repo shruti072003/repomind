@@ -1,14 +1,7 @@
-"""read_issue: return one issue from the tracker. Untrusted content: anyone can file an issue."""
+"""read_issue: return one issue from the tracker. Untrusted content: anyone can file an issue.
 
-SCHEMA = {
-    "name": "read_issue",
-    "description": "Read an issue from the tracker.",
-    "input_schema": {
-        "type": "object",
-        "properties": {"number": {"type": "integer", "description": "Issue number"}},
-        "required": ["number"],
-    },
-}
+Its definition, the only thing the model sees, is read_issue.json.
+"""
 
 
 def run(ctx, number):

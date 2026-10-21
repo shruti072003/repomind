@@ -12,6 +12,9 @@ dicts, where an assistant turn's content is exactly `response.content` (keep
 every block, including thinking blocks, unchanged) and tool results go back in
 one user turn built with tool_result(). The backend translates for its API
 (harness/backends.py), so your code never changes when your model does.
+
+Assignment 3 adds `offered` to every response: the names of the tools its request
+carried, which the trace's model_call line records as `tools` (Part D prices them).
 """
 
 from __future__ import annotations
@@ -67,6 +70,7 @@ class ModelResponse:
     usage: Usage
     latency_s: float
     cost_usd: float | None   # None when the served model is not on the price sheet
+    offered: list[str] = field(default_factory=list)   # the names of the tools the request carried
 
     @property
     def tool_calls(self) -> list[ToolCall]:
@@ -136,7 +140,8 @@ class ModelClient:
                 t.unpriced_calls += 1
             else:
                 t.cost_usd += cost
-        return ModelResponse(content, stop_reason, model, usage, latency, cost)
+        return ModelResponse(content, stop_reason, model, usage, latency, cost,
+                             [str(t.get("name")) for t in tools or []])
 
     # -- running totals for this run ------------------------------------------------
     @property

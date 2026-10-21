@@ -1,22 +1,15 @@
 """read_file: return one file of the private codebase, whole.
 
-New in Assignment 2, and as plain as the other three: Assignment 3 rewrites all
-four. It reads the same files search_repo searches: everything under
-fixtures/repo except config/. A path is relative to fixtures/repo, as search
-results print it.
+Its definition is read_file.json. It reads the same files search_repo searches:
+everything under fixtures/repo except config/. A path is relative to
+fixtures/repo, as search results print it.
+
+It asks the file system whether the path exists. On a case-insensitive disk, which
+is macOS's default, src/report.ts then opens src/Report.ts and reports success
+(Assignment 3, Part B, task 3).
 """
 
 from pathlib import Path
-
-SCHEMA = {
-    "name": "read_file",
-    "description": "Read a file.",
-    "input_schema": {
-        "type": "object",
-        "properties": {"path": {"type": "string", "description": "File path"}},
-        "required": ["path"],
-    },
-}
 
 MAX_CHARS = 20_000   # a longer file comes back cut, with a note saying so
 

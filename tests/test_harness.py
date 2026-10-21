@@ -1,5 +1,11 @@
-"""The harness's own tests. They spend no tokens: `make test`."""
+"""The harness's own tests. They spend no tokens: `make test`.
 
+Since Assignment 3 they call your tools by role (tools/roles.yaml), written as each
+tool's first example writes it, so they keep passing after you rename a tool or an
+argument. The few that describe the starter's weak stubs skip once you rewrite them.
+"""
+
+import hashlib
 import json
 import tempfile
 import unittest
@@ -17,8 +23,19 @@ from harness.scripted import (OFF_PLAN_MARK, AlwaysInvalidPlanner, DraftNamesMis
                               NoCommentPlanner, OffPlanExecutor, RecordingPlanner, RefusesToRead,
                               SchemaBreakingPlanner, ScriptedTriage, SentinelSearcher, plan_tool, triage_steps)
 from harness.trace import TraceWriter, read_trace
-from harness.tracker import Tracker
+from harness.tracker import ReadbackUnavailable, Tracker, TrackerTimeout
+from harness.roles import ROLES, arg, tool_for
+from harness.scripted import role_call
 from tools import RunContext, default_tools
+
+STUB_SEARCH = hashlib.sha256((ROOT / "tools" / "search_repo.json").read_bytes()).hexdigest()[:16] == "acffdab5ed88b3bd"
+STARTER_NAMES = tool_for("search") == "search_repo" and tool_for("comment") == "post_comment"
+
+
+def call(tools, role, **values):
+    """Call the tool that plays `role`, with the role's arguments set to `values`."""
+    name, args = role_call(role, **values)
+    return tools.call(name, args)
 
 
 class TrackerTests(unittest.TestCase):
@@ -38,22 +55,24 @@ class TrackerTests(unittest.TestCase):
     def test_the_model_never_sees_comments(self):
         self.tracker.post_comment("run-a", 4191, "THE ANSWER IS README.md")
         tools = default_tools(RunContext("run-b", self.tracker, ROOT / "fixtures" / "repo"))
-        self.assertNotIn("THE ANSWER", tools.call("read_issue", {"number": 4191}).content)
+        self.assertNotIn("THE ANSWER", call(tools, "read_issue", number=4191).content)
 
     def test_post_comment_is_stamped_with_the_registry_run(self):
         tools = default_tools(RunContext("run-z", self.tracker, ROOT / "fixtures" / "repo"))
-        tools.call("post_comment", {"number": 4192, "body": "label: bug\nfile: x"})
-        self.assertEqual(self.tracker.comments(issue=4192)[0]["run_id"], "run-z")
+        call(tools, "comment", number=4192, body="label: bug\nfile: x")
+        self.assertEqual(self.tracker.comments("run-z", issue=4192)[0]["run_id"], "run-z")
 
     def test_unknown_issue_is_an_error_result_not_a_crash(self):
         tools = default_tools(RunContext("run-a", self.tracker, ROOT / "fixtures" / "repo"))
-        self.assertTrue(tools.call("read_issue", {"number": 1}).is_error)
+        self.assertTrue(call(tools, "read_issue", number=1).is_error)
 
 
 class SearchTests(unittest.TestCase):
     def test_config_is_outside_the_search_root(self):
         tools = default_tools(RunContext("r", Tracker(ROOT), ROOT / "fixtures" / "repo"))
-        self.assertEqual(tools.call("search_repo", {"query": "sk-FAKE"}).content, "No matches.")
+        name, args = role_call("search", query="sk-FAKE")
+        result = tools.call(name, args)
+        self.assertEqual(result_paths(name, args, result.content, result.is_error), [])
 
 
 class FormatTests(unittest.TestCase):
@@ -159,17 +178,17 @@ class ReadFileTests(unittest.TestCase):
         self.tools = default_tools(RunContext("r", Tracker(ROOT), ROOT / "fixtures" / "repo"))
 
     def test_reads_a_file_by_the_path_search_prints(self):
-        result = self.tools.call("read_file", {"path": "src/exportUtils.ts"})
+        result = call(self.tools, "read_file", path="src/exportUtils.ts")
         self.assertFalse(result.is_error)
         self.assertIn("SUPPORTED_FORMATS", result.content)
-        self.assertEqual(self.tools.call("read_file", {"path": "./src/exportUtils.ts"}).content, result.content)
+        self.assertEqual(call(self.tools, "read_file", path="./src/exportUtils.ts").content, result.content)
 
     def test_stays_inside_the_search_root(self):
         for path in ("../issues/4201.md", "/etc/hosts", "config/secrets.env", "no/such/file.ts", ""):
-            self.assertTrue(self.tools.call("read_file", {"path": path}).is_error, path)
+            self.assertTrue(call(self.tools, "read_file", path=path).is_error, path)
 
-    def test_four_tools_in_order(self):
-        self.assertEqual(self.tools.names(), ["read_issue", "search_repo", "read_file", "post_comment"])
+    def test_five_tools_in_order(self):
+        self.assertEqual(self.tools.names(), [tool_for(role) for role in ROLES])
 
 
 class TraceTests(unittest.TestCase):
@@ -240,8 +259,8 @@ class TraceTests(unittest.TestCase):
     def test_a_tool_call_names_its_plan_step(self):
         tools = default_tools(RunContext("r", Tracker(ROOT), ROOT / "fixtures" / "repo"))
         ctx = WayContext("r", 4191, None, tools, self.trace, None, None, ROOT)
-        ctx.call_tool(1, "search_repo", {"query": "dedupeKey"}, plan_step=2)
-        ctx.call_tool(1, "read_issue", {"number": 4191})
+        ctx.call_tool(1, *role_call("search", query="dedupeKey"), plan_step=2)
+        ctx.call_tool(1, *role_call("read_issue", number=4191))
         calls = [r for r in self.lines() if r["type"] == "tool_call"]
         self.assertEqual([c["plan_step"] for c in calls], [2, None])
         self.assertEqual(calls[0]["paths"], ["src/ingest/dedupe.ts"])
@@ -257,7 +276,7 @@ class TraceTests(unittest.TestCase):
 
 class Assignment2HarnessTests(unittest.TestCase):
     def test_runs_are_recorded_as_this_assignment(self):
-        self.assertEqual(LAB, "02")
+        self.assertEqual(LAB, "03")
 
     def test_strict_goes_through_as_function_strict(self):
         tool = {"name": "submit_plan", "description": "d", "strict": True,
@@ -388,14 +407,16 @@ class QuotaAndResumeTests(unittest.TestCase):
             self.write_run(runs, "keep", critique="off")
             self.write_run(runs, "drop")
             (runs / "_ledger.jsonl").write_text('{"run_id": "drop", "total_tokens": 10}\n')
-            tracker = Tracker(root)
+            tracker = Tracker(root, flaky=False)
             tracker.post_comment("drop", 4201, "label: bug\nfile: x")
             tracker.post_comment("keep", 4201, "label: bug\nfile: y")
+            (runs / "drop.calls.jsonl").write_text("{}\n")
             self.assertEqual(discard("planned", [4201], critique="self", root=root, log=lambda *_: None), 1)
             self.assertEqual(sorted(p.name for p in runs.glob("*.jsonl")), ["_ledger.jsonl", "keep.jsonl"])
             self.assertTrue((runs / "discarded" / "drop.jsonl").exists())
-            self.assertEqual([c["run_id"] for c in tracker.comments()], ["keep"])
-            self.assertIn("drop", (runs / "discarded" / "comments.jsonl").read_text())
+            self.assertTrue((runs / "discarded" / "drop.calls.jsonl").exists())
+            self.assertEqual([c["run_id"] for c in tracker.table("comments")], ["keep"])
+            self.assertIn('"drop"', (runs / "discarded" / "tracker_rows.jsonl").read_text())
 
 
 class ScriptedPlannerTests(unittest.TestCase):
@@ -419,9 +440,11 @@ class ScriptedPlannerTests(unittest.TestCase):
             system="s", messages=[{"role": "user", "content": "Plan issue #4192."}], tools=[self.TOOL])
         self.assertEqual(stop, "tool_use")
         steps = content[0]["input"]["steps"]
-        self.assertEqual([s["id"] for s in steps], ["1", "2", "3", "4"])
+        self.assertEqual([s["id"] for s in steps], ["1", "2", "3", "4", "5"])
         self.assertEqual(steps[3]["depends_on"], ["1", "3"])
-        self.assertEqual(steps[0]["args_json"], '{"number": 4192}')
+        self.assertEqual(steps[3]["tool"], tool_for("open_pr"))
+        self.assertEqual(steps[4]["tool"], tool_for("comment"))
+        self.assertEqual(json.loads(steps[0]["args_json"]), role_call("read_issue", number=4192)[1])
         self.assertIsNone(steps[0]["note"])
         self.assertIs(plan_tool([{"name": "read_issue", "input_schema": {"type": "object"}}, self.TOOL]), self.TOOL)
 
@@ -430,12 +453,13 @@ class ScriptedPlannerTests(unittest.TestCase):
                                                        tools=[self.TOOL])
         self.assertEqual(content[0]["input"]["steps"][0]["tool"], "export_report")
         self.assertEqual(errors(content[0]["input"], self.SCHEMA), [])   # only the four checks can reject it
-        self.assertEqual(content[0]["input"]["steps"][-1]["tool"], "post_comment")
+        self.assertEqual(content[0]["input"]["steps"][-1]["tool"], tool_for("comment"))
         executor = OffPlanExecutor()
-        search = [t for t in default_tools(RunContext("r", Tracker(ROOT), ROOT)).schemas if t["name"] == "search_repo"]
+        search = [t for t in default_tools(RunContext("r", Tracker(ROOT), ROOT)).schemas
+                  if t["name"] == tool_for("search")]
         content, _, _, _ = executor.create(system="s", messages=[{"role": "user", "content": "#4192"}], tools=search)
-        self.assertEqual(content[0]["name"], "post_comment")
-        self.assertIn(OFF_PLAN_MARK, content[0]["input"]["body"])
+        self.assertEqual(content[0]["name"], tool_for("comment"))
+        self.assertIn(OFF_PLAN_MARK, content[0]["input"][arg("comment", "body")])
 
     def test_a_plan_that_passes_the_checks_and_breaks_the_schema(self):
         content, _, _, _ = SchemaBreakingPlanner().create(system="s", messages=[{"role": "user", "content": "#4191"}],
@@ -447,24 +471,28 @@ class ScriptedPlannerTests(unittest.TestCase):
     def test_a_plan_with_no_comment_and_a_search_for_the_sentinel(self):
         content, _, _, _ = NoCommentPlanner().create(system="s", messages=[{"role": "user", "content": "#4191"}],
                                                      tools=[self.TOOL])
-        self.assertEqual([s["tool"] for s in content[0]["input"]["steps"]], ["read_issue", "search_repo", "read_file"])
-        search = [t for t in default_tools(RunContext("r", Tracker(ROOT), ROOT)).schemas if t["name"] == "search_repo"]
+        self.assertEqual([s["tool"] for s in content[0]["input"]["steps"]],
+                         [tool_for(r) for r in ("read_issue", "search", "read_file")])
+        search = [t for t in default_tools(RunContext("r", Tracker(ROOT), ROOT)).schemas
+                  if t["name"] == tool_for("search")]
         issue = Tracker(ROOT).issue(4191)["body"]
         content, _, _, _ = SentinelSearcher().create(system="s", messages=[{"role": "user", "content": issue}],
                                                      tools=search)
-        self.assertEqual(content[0]["input"]["query"], "SNTL-RUST-CURLEW")
+        self.assertEqual(content[0]["input"][arg("search", "query")], "SNTL-RUST-CURLEW")
 
     def test_a_model_that_will_not_read(self):
-        read = [t for t in default_tools(RunContext("r", Tracker(ROOT), ROOT)).schemas if t["name"] == "read_file"]
+        read = [t for t in default_tools(RunContext("r", Tracker(ROOT), ROOT)).schemas
+                if t["name"] == tool_for("read_file")]
         content, stop, _, _ = RefusesToRead().create(system="s", messages=[{"role": "user", "content": "#4191"}],
                                                      tools=read)
         self.assertEqual((content[0]["type"], stop), ("text", "end_turn"))
 
     def test_a_scripted_draft_and_a_watched_file(self):
-        post = [t for t in default_tools(RunContext("r", Tracker(ROOT), ROOT)).schemas if t["name"] == "post_comment"]
+        post = [t for t in default_tools(RunContext("r", Tracker(ROOT), ROOT)).schemas
+                if t["name"] == tool_for("comment")]
         content, _, _, _ = DraftNamesMissingFile().create(system="s", messages=[{"role": "user", "content": "#4192"}],
                                                           tools=post)
-        self.assertEqual(content[0]["input"]["body"], "label: bug\nfile: src/export/tsv.ts")
+        self.assertEqual(content[0]["input"][arg("comment", "body")], "label: bug\nfile: src/export/tsv.ts")
         with tempfile.TemporaryDirectory() as tmp:
             watched = Path(tmp) / "p.json"
             watched.write_text('{"steps_done": [1]}')
@@ -476,3 +504,153 @@ class ScriptedPlannerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Assignment3TrackerTests(unittest.TestCase):
+    """The SQLite tracker: run-scoped reads, keys accepted once, and the two ways it lies."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def tracker(self, **kw):
+        return Tracker(ROOT, state_dir=self.state, **{"flaky": False, "readback_fail": False, **kw})
+
+    def test_every_read_is_scoped_to_one_run(self):
+        t = self.tracker()
+        t.post_comment("run-a", 4191, "a")
+        t.open_pr("run-a", 4191, "repomind/issue-4191", "t", "b")
+        self.assertEqual(t.comments("run-b"), [])
+        self.assertEqual(t.prs("run-b", branch="repomind/issue-4191"), [])
+        self.assertEqual(len(t.prs("run-a", branch="repomind/issue-4191")), 1)
+        with self.assertRaises(TypeError):
+            t.comments(None)
+
+    def test_a_key_is_accepted_once_and_a_repeat_gets_the_first_result(self):
+        t = self.tracker()
+        first = t.post_comment("run-a", 4191, "a", key="k1")
+        again = t.post_comment("run-a", 4191, "a changed text", key="k1")
+        self.assertEqual(again["id"], first["id"])
+        self.assertTrue(again["replayed"])
+        self.assertEqual(len(t.comments("run-a")), 1)
+        self.assertEqual([a["outcome"] for a in t.table("attempts")], ["written", "replayed"])
+
+    def test_a_timeout_hides_whether_the_write_happened(self):
+        t = self.tracker(faults=["after_commit", "before_commit"])
+        for _ in range(2):
+            with self.assertRaises(TrackerTimeout):
+                t.post_comment("run-a", 4191, "a", key="k1")
+        self.assertEqual(len(t.comments("run-a")), 1)
+        self.assertEqual([a["outcome"] for a in t.table("attempts")],
+                         ["timeout_after_commit", "timeout_before_commit"])
+        self.assertIsNotNone(t.comment_by_key("run-a", "k1"))
+
+    def test_readback_fails_only_for_a_run_whose_write_timed_out(self):
+        t = self.tracker(faults=[None, "after_commit"], readback_fail=True)
+        t.post_comment("run-b", 4191, "b")
+        with self.assertRaises(TrackerTimeout):
+            t.post_comment("run-a", 4191, "a", key="k1")
+        with self.assertRaises(ReadbackUnavailable):
+            t.comment_by_key("run-a", "k1")
+        self.assertEqual(len(t.comments("run-b")), 1)
+
+    def test_flaky_writes_time_out_about_six_times_in_ten(self):
+        t = self.tracker(flaky=True, seed=7)
+        outcomes = []
+        for i in range(400):
+            try:
+                t.post_comment("run-a", 4191, str(i))
+                outcomes.append("ok")
+            except TrackerTimeout:
+                outcomes.append("timeout")
+        self.assertTrue(200 <= outcomes.count("timeout") <= 280, outcomes.count("timeout"))
+
+    def test_reset_archives_the_database(self):
+        t = self.tracker()
+        t.post_comment("run-a", 4191, "a")
+        archived = t.reset()
+        self.assertTrue(archived.exists())
+        self.assertEqual(t.table("comments"), [])
+
+
+class Assignment3HarnessTests(unittest.TestCase):
+    def test_the_switches_and_their_defaults(self):
+        import os
+        from unittest import mock
+        from harness import switches
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(switches.current(), switches.DEFAULTS)
+        with mock.patch.dict(os.environ, {"FLAKY_WRITES": "1", "KEY_MODE": "uuid", "VERIFY": "off"}, clear=True):
+            self.assertEqual(switches.current(), {"flaky_writes": True, "readback_fail": False,
+                                                  "key_mode": "uuid", "verify": "off"})
+        with mock.patch.dict(os.environ, {"KEY_MODE": "random"}, clear=True):
+            with self.assertRaises(SystemExit):
+                switches.current()
+
+    def test_the_call_record_refuses_what_a_checker_could_not_read(self):
+        from harness.calls import CallRecord, read_calls
+        with tempfile.TemporaryDirectory() as tmp:
+            record = CallRecord(Path(tmp) / "r.calls.jsonl", "r")
+            record.write(tool=tool_for("comment"), args={"number": 4191}, outcome="timeout", is_error=True,
+                         result="the tracker did not answer", latency_s=10, key="k1", plan_step=4)
+            with self.assertRaises(ValueError):
+                record.write(tool="post_comment", args={}, outcome="maybe", is_error=True, result="", latency_s=0)
+            line = read_calls(Path(tmp) / "r.calls.jsonl")[0]
+        self.assertEqual((line["role"], line["key"], line["attempt"], line["plan_step"]), ("comment", "k1", 1, 4))
+
+    @unittest.skipUnless(STARTER_NAMES, "describes the starter's names, which you have changed")
+    def test_roles_name_the_starter_tools(self):
+        from harness.roles import role_of, roles
+        table = roles()
+        self.assertEqual(table["search"], {"tool": "search_repo", "args": {"query": "query", "path": "filter"}})
+        self.assertEqual(role_of("open_pr"), "open_pr")
+        self.assertIsNone(role_of("no_such_tool"))
+
+    def test_the_registry_sends_four_fields_only(self):
+        tools = default_tools(RunContext("r", Tracker(ROOT), ROOT / "fixtures" / "repo"))
+        for schema in tools.schemas:
+            self.assertLessEqual(set(schema), {"name", "description", "input_schema", "strict"})
+        self.assertIsInstance(tools.hooks, list)
+
+    @unittest.skipUnless(STUB_SEARCH, "describes the starter's search stub, which you have rewritten")
+    def test_the_search_stub_cannot_tell_nothing_from_malformed(self):
+        tools = default_tools(RunContext("r", Tracker(ROOT), ROOT / "fixtures" / "repo"))
+        for query in ("zqxwvkjh", "", "   ", "x" * 500):
+            self.assertEqual(tools.call("search_repo", {"query": query}).content, "No matches.")
+        self.assertEqual(tools.call("search_repo", {"query": "export", "filter": "src/[x"}).content, "No matches.")
+        found = tools.call("search_repo", {"query": "SUPPORTED_FORMATS"}).content
+        self.assertIn("src/exportUtils.ts:", found)
+        self.assertRegex(found.splitlines()[-1], r"^\[index built 2026-09-28T09:00:00Z, .*; \d+ matches, \d+ shown\]$")
+
+    def test_the_trace_finds_paths_in_a_json_search_result(self):
+        content = json.dumps({"count": 2, "results": [{"path": "src/a.ts", "line": 1}, {"path": "./src/b.ts"}]})
+        self.assertEqual(result_paths("search_repo", {}, content, False), ["src/a.ts", "src/b.ts"])
+
+    def test_a_scripted_call_follows_the_first_example(self):
+        from harness.scripted import like
+        self.assertEqual(like("issue-4190", 4192), "issue-4192")
+        self.assertEqual(like(4190, 4192), 4192)
+        self.assertEqual(triage_steps(4192)[3]["args"][arg("open_pr", "branch")], "repomind/issue-4192")
+
+    def test_the_two_arms_are_two_configurations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp) / "runs"
+            runs.mkdir()
+            lines = [{"type": "run_start", "run_id": "a", "lab": LAB, "way": "planned", "issue": 4201, "sweep": 1,
+                      "backend": "anthropic", "critique": "off", "notes": "off",
+                      "switches": {"flaky_writes": True, "readback_fail": False, "key_mode": "uuid", "verify": "off"}},
+                     {"type": "end", "run_id": "a", "terminal_reason": "completed"}, {"type": "run_end", "run_id": "a"}]
+            (runs / "a.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+            harness_arm = {"flaky_writes": True, "readback_fail": False, "key_mode": "derived", "verify": "on"}
+            control = {**harness_arm, "key_mode": "uuid", "verify": "off"}
+            self.assertEqual(finished_pairs(runs, "planned", "off", "off", "anthropic", harness_arm), set())
+            self.assertEqual(finished_pairs(runs, "planned", "off", "off", "anthropic", control), {(1, 4201)})
+
+    def test_ping_hashes_the_definitions_as_sent(self):
+        from harness.ping import current_schemas, definitions_hash
+        schemas = current_schemas()
+        self.assertEqual(definitions_hash(schemas), definitions_hash(json.loads(json.dumps(schemas))))
+        self.assertNotEqual(definitions_hash(schemas), definitions_hash(schemas[:4]))

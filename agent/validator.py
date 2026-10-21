@@ -1,29 +1,7 @@
-"""Assignment 2, Part B: the validator. This file is yours.
+"""Assignment 2's working solution, Part B: the four checks.
 
-Four checks you can run before anything executes (Lecture 2, slide 17). The checker
-calls validate directly, on slide 18's specimen, on the good plans in
-fixtures/plans/, and on plans of its own with one defect each, so keep this exact
-signature:
-
-    validate(plan) -> {"valid": bool, "failures": [{"step": id, "check": n}]}
-
-    plan      a plan (checks/FORMATS.md, section 10.1)
-    valid     True when nothing failed
-    failures  one entry for each step and check that fails, in any order; "step"
-              is the step's id, or None for check 4, which is about the whole plan
-
-The checks, defined exactly in section 10.2:
-
-    1  every referenced tool exists: a step's tool is in the plan's own list,
-       plan["meta"]["tools"]
-    2  no step depends on a later step: every id in depends_on is an earlier step's
-       (a dependency on itself, or on a step that does not exist, fails too)
-    3  every step has an observable outcome: a tool, and an expected_result
-    4  the step count is within bounds: at least one, and at most max_steps in
-       agent/bounds.yaml (agent.loop.load_bounds())
-
-Building it is half the job. The other half is in ways/planned.py: a plan that
-fails is rejected, re-planned up to your bound, then escalated. Never executed.
+About thirty lines, as Lecture 2, slide 18 promises. Positions, not id values, decide
+what "earlier" means, so a plan may number its steps however it likes.
 """
 
 from __future__ import annotations
@@ -31,31 +9,32 @@ from __future__ import annotations
 from agent.loop import load_bounds
 
 
-def _blank(value) -> bool:
-    return value is None or (isinstance(value, str) and not value.strip())
+def validate(plan: dict, max_steps: int | None = None) -> dict:
+    steps = plan.get("steps") or []
+    tools = set((plan.get("meta") or {}).get("tools") or [])
+    limit = load_bounds().max_steps if max_steps is None else max_steps
+    position: dict[str, int] = {}
+    for i, step in enumerate(steps):
+        position.setdefault(str(step.get("id")), i)
 
-
-def validate(plan: dict) -> dict:
-    steps = plan.get("steps") if isinstance(plan, dict) else None
-    steps = [s for s in steps if isinstance(s, dict)] if isinstance(steps, list) else []
-    tools = set((plan.get("meta") or {}).get("tools") or []) if isinstance(plan, dict) else set()
     failures = []
-    earlier = set()
-    for step in steps:
-        sid = step.get("id")
-        tool = step.get("tool")
-        # 1. The tool exists in the plan's own tool list (a missing tool is check 3's).
-        if not _blank(tool) and tool not in tools:
+    for i, step in enumerate(steps):
+        sid, tool = step.get("id"), step.get("tool")
+        if tool and tool not in tools:                                            # 1: the tool exists
             failures.append({"step": sid, "check": 1})
-        # 2. Every dependency is an earlier step: not later, not itself, not missing.
-        deps = step.get("depends_on") or []
-        if not isinstance(deps, list) or any(d not in earlier for d in deps):
-            failures.append({"step": sid, "check": 2})
-        # 3. An observable outcome: a tool to run, and a result to compare it with.
-        if _blank(tool) or _blank(step.get("expected_result")):
+        if any(position.get(str(d), len(steps)) >= i for d in step.get("depends_on") or []):
+            failures.append({"step": sid, "check": 2})                            # 2: only earlier steps
+        if not tool or not str(step.get("expected_result") or "").strip():       # 3: an observable outcome
             failures.append({"step": sid, "check": 3})
-        earlier.add(sid)
-    # 4. The step count is within the loop's bound.
-    if not steps or len(steps) > load_bounds().max_steps:
+    if not 1 <= len(steps) <= limit:                                              # 4: within bounds
         failures.append({"step": None, "check": 4})
     return {"valid": not failures, "failures": failures}
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+    from pathlib import Path
+
+    for name in sys.argv[1:] or sorted(str(p) for p in Path("fixtures/plans").glob("*.json")):
+        print(Path(name).name, json.dumps(validate(json.loads(Path(name).read_text()))))

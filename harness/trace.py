@@ -21,6 +21,9 @@ Assignment 2 adds these (checks/FORMATS.md, section 10):
 the plan step it ran for: ctx.call_tool(step, name, input, plan_step=id)), and two
 terminal reasons: escalated, for a run that hands the issue to a person, and quota,
 which the runner writes when the vendor's daily quota stops a run.
+
+Assignment 3 adds `tools` on every model_call line: the names of the tools that
+call's request carried (checks/FORMATS.md, section 11.10). Part D prices them.
 """
 
 from __future__ import annotations
@@ -69,6 +72,7 @@ class TraceWriter:
             "usage": response.usage.as_dict(),
             "cost_usd": response.cost_usd,
             "tool_calls": [{"name": c.name, "input": c.input} for c in response.tool_calls],
+            "tools": list(getattr(response, "offered", None) or []),
             "text": response.text[:2000],
         })
 

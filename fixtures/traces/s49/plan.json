@@ -1,6 +1,6 @@
 {
   "meta": {
-    "source": "Lecture 2, slide 51: the export-bug run, seven entries from a coding agent; the plan is the one the slide's notes describe, ending with \"confirm the button works\". Its tools are a coding agent's, not RepoMind's.",
+    "source": "Lecture 2, slide 53: the export-bug run, seven entries from a coding agent; the plan is the one the slide's notes describe, ending with \"confirm the button works\". Its tools are a coding agent's, not RepoMind's.",
     "model": null,
     "prompt": null,
     "tools": [

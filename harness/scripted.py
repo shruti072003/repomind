@@ -46,6 +46,18 @@ planner offers and fill in the fields checks/FORMATS.md, section 10.1, names (id
 action, tool, args or args_json, depends_on, expected_result, status), giving any
 other field its type's empty value. An argument filled in at run time is "$fill".
 
+Assignment 3. Every scripted model now finds your tools by role (tools/roles.yaml),
+whatever you have renamed them, and writes each call as your tool's first example
+does, with the role's arguments set (an issue number as 4192 or as "issue-4192",
+whichever your example uses). Its triage plan has five steps: read the issue,
+search, read a file, open a draft PR from repomind/issue-<n> (title and body
+"$fill"), and post the comment, last. One model is new:
+
+UnknownToolCaller      for the agent's loop: its first reply calls repo_delete_branch,
+                       a tool no registry has; after that it ends its turn. It keeps
+                       every request, so the checker can read what your loop sent
+                       back (checks/FORMATS.md, section 11.7).
+
 Token counts from scripted models are estimates: one token per four characters
 of the request's JSON. They are not the real model's counts, which is fine for
 testing and not fine for anything you report. Scripted runs cost nothing, do not
@@ -60,6 +72,7 @@ import math
 import re
 import time
 
+from harness import ROOT
 from harness.client import Usage
 from harness.formats import FILL, SENTINEL
 
@@ -110,22 +123,81 @@ class NeverStops:
                 "end_turn", "never-stops", Usage(prompt, NEVER_STOPS_OUTPUT_TOKENS))
 
 
+# -- Assignment 3: your tools, found by role --------------------------------------------
+
+_LAB2_ROLES = {
+    "read_issue": ("read_issue", {"number": "number"}),
+    "search": ("search_repo", {"query": "query", "path": "filter"}),
+    "read_file": ("read_file", {"path": "path"}),
+    "comment": ("post_comment", {"number": "number", "body": "body"}),
+    "open_pr": ("open_pr", {"number": "number", "branch": "branch", "title": "title", "body": "body"}),
+}
+UNKNOWN_TOOL = "repo_delete_branch"
+
+
+def _roles() -> dict:
+    try:
+        from harness.roles import roles
+        return roles()
+    except Exception:  # no roles file: Assignment 2's names
+        return {role: {"tool": tool, "args": args} for role, (tool, args) in _LAB2_ROLES.items()}
+
+
+def typical_input(tool_name: str, root=None) -> dict:
+    """The input of the first example in that tool's definition file, or {}."""
+    for path in sorted(((root or ROOT) / "tools").glob("*.json")):
+        try:
+            definition = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(definition, dict) and definition.get("name") == tool_name:
+            examples = definition.get("examples") or []
+            first = examples[0] if examples and isinstance(examples[0], dict) else {}
+            return copy.deepcopy(first.get("input")) if isinstance(first.get("input"), dict) else {}
+    return {}
+
+
+def like(example_value, value):
+    """`value` written as the example writes it: an issue number as 4192, or as "issue-4192"."""
+    if isinstance(value, int) and not isinstance(value, bool) and isinstance(example_value, str) \
+            and re.search(r"\d+", example_value):
+        return re.sub(r"\d+", str(value), example_value, count=1)
+    return value
+
+
+def role_call(role: str, **values) -> tuple[str, dict]:
+    """(your tool's name, its arguments) for one role: the tool's first example, with the
+    role's arguments (checks/FORMATS.md, section 11.2) set to `values`; "$fill" stays."""
+    entry = _roles()[role]
+    args = typical_input(entry["tool"])
+    for role_arg, value in values.items():
+        name = entry["args"][role_arg]
+        args[name] = value if value == FILL else like(args.get(name), value)
+    return entry["tool"], args
+
+
+def tool_name(role: str) -> str:
+    return _roles()[role]["tool"]
+
+
 # -- Assignment 2: plans in your schema ------------------------------------------------
 
 def triage_steps(issue: int) -> list[dict]:
-    """A valid four-step triage plan, in the canonical fields."""
-    return [
-        {"id": 1, "action": "read the issue", "tool": "read_issue", "args": {"number": issue},
-         "depends_on": [], "expected_result": "the issue's title and body", "status": "pending"},
-        {"id": 2, "action": "search the code for what the issue describes", "tool": "search_repo",
-         "args": {"query": FILL}, "depends_on": [1], "expected_result": "at least one matching path",
-         "status": "pending"},
-        {"id": 3, "action": "read the file the search points to", "tool": "read_file",
-         "args": {"path": FILL}, "depends_on": [2], "expected_result": "the file's text", "status": "pending"},
-        {"id": 4, "action": "post the triage comment", "tool": "post_comment",
-         "args": {"number": issue, "body": FILL}, "depends_on": [1, 3],
-         "expected_result": "one comment whose first two lines are label: and file:", "status": "pending"},
+    """A valid five-step triage plan, in the canonical fields, with your tools' names."""
+    steps = [
+        ("read the issue", role_call("read_issue", number=issue), [], "the issue's title and body"),
+        ("search the code for what the issue describes", role_call("search", query=FILL), [1],
+         "at least one matching path"),
+        ("read the file the search points to", role_call("read_file", path=FILL), [2], "the file's text"),
+        ("open a draft pull request for the file the triage names",
+         role_call("open_pr", number=issue, branch=f"repomind/issue-{issue}", title=FILL, body=FILL), [1, 3],
+         "one open draft PR from the issue's branch"),
+        ("post the triage comment", role_call("comment", number=issue, body=FILL), [1, 3, 4],
+         "one comment whose first two lines are label: and file:"),
     ]
+    return [{"id": i, "action": action, "tool": tool, "args": args, "depends_on": deps,
+             "expected_result": expected, "status": "pending"}
+            for i, (action, (tool, args), deps, expected) in enumerate(steps, 1)]
 
 
 def invalid_steps(issue: int) -> list[dict]:
@@ -136,10 +208,10 @@ def invalid_steps(issue: int) -> list[dict]:
     return [
         {"id": 1, "action": "export the report", "tool": "export_report", "args": {"format": "csv"},
          "depends_on": [2], "expected_result": "", "status": "pending"},
-        {"id": 2, "action": "search the code", "tool": "search_repo", "args": {"query": FILL},
+        {"id": 2, "action": "search the code", "tool": tool_name("search"), "args": role_call("search", query=FILL)[1],
          "depends_on": [], "expected_result": "at least one matching path", "status": "pending"},
-        {"id": 3, "action": "post the triage comment", "tool": "post_comment",
-         "args": {"number": issue, "body": FILL}, "depends_on": [1],
+        {"id": 3, "action": "post the triage comment", "tool": tool_name("comment"),
+         "args": role_call("comment", number=issue, body=FILL)[1], "depends_on": [1],
          "expected_result": "one comment whose first two lines are label: and file:", "status": "pending"},
     ]
 
@@ -384,6 +456,26 @@ class NoCommentPlanner(_ScriptedPlanner):
         return self._plan_reply(system, messages, tools, triage_steps(request_issue(system, messages))[:3])
 
 
+class UnknownToolCaller(_ScriptedPlanner):
+    """For the agent's loop. Its first reply calls UNKNOWN_TOOL, which no registry has;
+    every later reply ends the turn. It keeps every request in .requests."""
+
+    name = "unknown-tool-caller"
+
+    def __init__(self, settings=None):
+        super().__init__(settings)
+        self.requests: list[dict] = []
+
+    def create(self, *, system, messages, tools):
+        self.calls += 1
+        self.requests.append(json.loads(json.dumps({"system": system, "messages": messages, "tools": tools},
+                                                   default=str)))
+        if self.calls == 1:
+            block = {"type": "tool_use", "id": "toolu_unknown_0001", "name": UNKNOWN_TOOL, "input": {"branch": "main"}}
+            return [block], "tool_use", self.name, self._usage(system, messages, tools, 30)
+        return [{"type": "text", "text": "Done."}], "end_turn", self.name, self._usage(system, messages, tools, 5)
+
+
 class OffPlanExecutor(_ScriptedPlanner):
     """Writes a valid plan. Asked to fill in a step, it calls another tool: post_comment,
     unless that is the only tool offered, and then search_repo. Every off-plan call
@@ -401,10 +493,10 @@ class OffPlanExecutor(_ScriptedPlanner):
         if plan_tool(tools) is not None or not tools:
             return self._plan_reply(system, messages, tools, triage_steps(issue))
         offered = [t["name"] for t in tools]
-        if offered == ["post_comment"]:
-            name, tool_input = "search_repo", {"query": OFF_PLAN_MARK}
+        if offered == [tool_name("comment")]:
+            name, tool_input = role_call("search", query=OFF_PLAN_MARK)
         else:
-            name, tool_input = "post_comment", {"number": issue, "body": f"label: bug\nfile: none\n\n{OFF_PLAN_MARK}"}
+            name, tool_input = role_call("comment", number=issue, body=f"label: bug\nfile: none\n\n{OFF_PLAN_MARK}")
         self.off_plan_calls.append({"name": name, "input": tool_input, "offered": offered})
         return [self._block(name, tool_input)], "tool_use", self.name, self._usage(system, messages, tools, 40)
 
@@ -478,9 +570,13 @@ class ScriptedTriage(_ScriptedPlanner):
         body = f"label: bug\nfile: {self.DRAFT_PATH}"
         if tools:
             name = tools[0]["name"]
-            fills = {"search_repo": {"query": self.query(request)}, "read_file": {"path": self.READ_PATH},
-                     "post_comment": {"number": issue, "body": body}, "read_issue": {"number": issue}}
-            return [self._block(name, fills.get(name, {}))], "tool_use", self.name, self._usage(system, messages, tools)
+            fills = {"search": {"query": self.query(request)}, "read_file": {"path": self.READ_PATH},
+                     "comment": {"number": issue, "body": body}, "read_issue": {"number": issue},
+                     "open_pr": {"number": issue, "branch": f"repomind/issue-{issue}", "title": f"Fix for issue {issue}",
+                                 "body": f"Proposed change in {self.DRAFT_PATH}: the cause the triage names."}}
+            role = next((r for r, e in _roles().items() if e["tool"] == name), None)
+            tool_input = role_call(role, **fills[role])[1] if role else {}
+            return [self._block(name, tool_input)], "tool_use", self.name, self._usage(system, messages, tools)
         text = body if re.search(r"rewrite|draft|comment", json.dumps(messages), re.IGNORECASE) else "yes"
         return [{"type": "text", "text": text}], "end_turn", self.name, self._usage(system, messages, tools)
 
@@ -495,7 +591,7 @@ class RefusesToRead(ScriptedTriage):
     name = "refuses-to-read"
 
     def create(self, *, system, messages, tools):
-        if tools and [t["name"] for t in tools] == ["read_file"]:
+        if tools and [t["name"] for t in tools] == [tool_name("read_file")]:
             self.calls += 1
             self.requests.append(json.loads(json.dumps({"system": system, "messages": messages, "tools": tools},
                                                        default=str)))

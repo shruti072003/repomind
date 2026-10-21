@@ -3,9 +3,12 @@
 Every format a checker parses is defined here and nowhere else. If an assignment's
 handout and this file ever disagree, this file wins; tell your instructor.
 
-Sections 1 to 9 were written for Assignment 1 and still hold. Section 10 adds what
-Assignment 2 needs: the plan, its trace lines, the functions `make check-02` calls,
-and `reports/LAB_02.json`.
+Sections 1 to 9 were written for Assignment 1 and still hold, with section 5 (the
+tracker) rewritten for Assignment 3. Section 10 adds what Assignment 2 needs: the
+plan, its trace lines, and the functions your planned way still provides. Section 11
+adds what Assignment 3 needs: the definition files, the roles, the registry's
+interface, the call record, the tracker's database, `make ping`'s record, the
+scripted runs `make check-03` makes, and `reports/LAB_03.json`.
 
 ## 1. The task, and the comment it produces
 
@@ -43,8 +46,8 @@ writes the rest through `harness.trace.TraceWriter`.
 
 | `type` | Written by | Fields |
 |---|---|---|
-| `run_start` | runner | `lab` (the assignment, `"02"` in this repository), `way`, `issue`, `sweep`, `backend`, `model`, `settings` (hash), `price_sheet` (read date), `critique` and `notes` (section 10.4), `started` |
-| `model_call` | you: `trace.model_call(step, response, purpose=None)` | `step`, `purpose` (section 10.4), `model` (the model that served it), `stop_reason`, `latency_s`, `usage` {`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `prompt_tokens`}, `cost_usd`, `tool_calls` [{`name`, `input`}], `text` |
+| `run_start` | runner | `lab` (the assignment, `"03"` in this repository), `way`, `issue`, `sweep`, `backend`, `model`, `settings` (hash), `price_sheet` (read date), `critique` and `notes` (section 10.4), `switches` (section 11.9), `started` |
+| `model_call` | you: `trace.model_call(step, response, purpose=None)` | `step`, `purpose` (section 10.4), `model` (the model that served it), `stop_reason`, `latency_s`, `usage` {`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `prompt_tokens`}, `cost_usd`, `tool_calls` [{`name`, `input`}], `text`, and, since Assignment 3, `tools` (section 11.10) |
 | `tool_call` | you: `trace.tool_call(step, call, result)` in the loop, or `ctx.call_tool(step, name, input, plan_step=None)` from your own code, which calls the tool and traces it | `step`, `plan_step`, `name`, `input`, `is_error`, `latency_s`, `result_chars`, `result_excerpt`, `paths` (section 10.4) |
 | `end` | you, in the loop: `trace.end(reason, detail)`; the runner writes one if you did not | `terminal_reason`, `detail` |
 | `run_end` | runner | `elapsed_s`, `totals` {`model_calls`, `prompt_tokens`, `output_tokens`, `cache_read_tokens`, `total_tokens`, `cost_usd`, `unpriced_calls`, `models`}, `error` |
@@ -128,13 +131,15 @@ consecutive calls in those runs, of the increase in `prompt_tokens`. The checker
 checks only that your `cumulative_prompt_tokens` is the formula applied to your
 own `F`, `A` and `N`, with `N` your `max_steps`.
 
-## 5. The tracker: `tracker/comments.jsonl`
+## 5. The tracker: `tracker/tracker.db`
 
-One comment per line: `id`, `run_id`, `issue`, `body`, `posted_at`. The
-`run_id` is stamped by the harness from the run that posted it; the model never
-sees or sets it. The model also never sees comments: `read_issue` returns the
-issue alone. `make reset` archives the file to `tracker/archive/` and starts
-empty; the runner never deletes comments, so every run stays checkable.
+Since Assignment 3 the tracker is a SQLite database holding comments, pull
+requests and its own log of write attempts (section 11.5 gives the tables). Every
+write is stamped with the `run_id` of the run that made it, by the harness; the
+model never sees or sets it. Every read is scoped to one run. The model never sees
+comments: the issue-reading tool returns the issue alone. `make reset` archives the
+database to `tracker/archive/` and starts empty; the runner never deletes a row, so
+every run stays checkable. Commit `tracker/` with your runs.
 
 ## 6. The grounded check
 
@@ -206,7 +211,8 @@ ratios as plain numbers (0.973, not 97.3%).
 
 A reference is a file path and a line number joined by a colon, inside
 backticks, relative to the repository root. The checker opens each one: the
-file must exist, have that line, and not be under `prompts/`.
+file must exist, have that line, and not be under `prompts/`. Since Assignment 3 it
+awards no points for them, and prints, for staff, each one that fails.
 
 ## 9. Budgets and the ledger
 
@@ -218,7 +224,8 @@ appends one line to `runs/_ledger.jsonl`: `run_id`, `way`, `issue`, `sweep`,
 backend (`never-stops`, or any `harness.scripted:` model) are free and do not count
 toward the assignment's token ceiling.
 
-A **configuration** is a way with its `--critique` and `--notes`, on one backend.
+A **configuration** is a way with its `--critique` and `--notes` and the four
+switches (section 11.9), on one backend.
 Running the same `run.py` command again skips the (issue, sweep) pairs on the
 evaluation issues (4201 to 4206: the measured runs, Part G's included) that
 configuration has already finished, so a measurement can be split over days. Runs
@@ -231,9 +238,11 @@ refused after them ends the run `rate_limited`, and the sweep goes on. When a ve
 refuses a call because its daily quota is spent, the runner ends that run `quota`,
 stops the sweep, and says so: run the same command again when the quota resets.
 `python run.py --discard --way <way> [--critique ...] [--notes ...] --set eval`
-(or `--issues ...`) moves that configuration's runs on those issues, their
-progress files and their tracker comments to `runs/discarded/`, where no checker
-reads them; their tokens stay in the ledger. Every configuration's runs must come
+(or `--issues ...`), with the switches of the arm you mean set, moves that
+configuration's runs on those issues, their call records, harness logs and
+progress files to `runs/discarded/`, and their rows in the tracker to
+`runs/discarded/tracker_rows.jsonl`, where no checker reads them; their tokens stay
+in the ledger. Every configuration's runs must come
 from one version of your code: if you change it, discard and run again.
 
 ## 10. Assignment 2: the plan, the second pass, the progress file, and `reports/LAB_02.json`
@@ -341,7 +350,7 @@ list of trace lines as `harness.trace.read_trace` returns them.
   lists in `depends_on`.
 - **`expected_result_check`**: the ids of the plan steps that did not run and
   return their result: no call matched them, or the call that did was an error.
-- **`ladder`**: questions 1 to 3 of Lecture 2's ladder (slide 50), each
+- **`ladder`**: questions 1 to 3 of Lecture 2's ladder (slide 52), each
   `{"fired": bool, "ids": [...]}`: `q1` lists groups of `tool_call` step numbers,
   as `repeat_check` does; `q2` and `q3` list plan step ids (or, for `q2` answered
   from a trace, `tool_call` step numbers). Question 4 needs judgment, so it is in
@@ -357,7 +366,11 @@ list of trace lines as `harness.trace.read_trace` returns them.
   `agent/plan_schema.json` before the four checks, and the same for a revision. A
   vendor can accept `"strict": true` without enforcing it. With it goes one more
   rule: **a plan's last step is `post_comment`**, since a plan without one passes
-  all four checks and posts nothing. A plan that breaks the schema or that rule
+  all four checks and posts nothing. **Assignment 3 keeps that rule and adds to
+  it** (Part C, task 1): exactly one comment step, the last, and exactly one PR
+  step, right before it. The starter's `ways/planned.py` holds Assignment 2's
+  rule, by role.
+  A plan that breaks the schema or that rule
   writes a `schema` line and is rejected like one that fails a check: it never
   runs, it is re-planned, and it counts against `MAX_REPLANS` (a revision, against
   `MAX_REVISIONS`).
@@ -399,7 +412,7 @@ have not run have no entry.
 | `compaction` | `trace.event("compaction", threshold=..., tokens=..., ...)` | `threshold` (your `COMPACT_AT`), `tokens` (the context's size when it compacted); any other field you add |
 | `question` | `trace.event("question", path=..., answer=...)` | Part G: `path` (the path asked about), `answer` (`yes` or `no`, as the model answered) |
 | `schema` | `trace.event("schema", errors=[...], ...)` | a plan or revision that broke `agent/plan_schema.json`: `errors`, as `harness.schema.errors` gives them; any other field you add, such as `version` |
-| `end` | `trace.end("escalated", detail)` | the way handed the issue to a person: no valid plan within `MAX_REPLANS`, a step the executor could not run, or a draft held at the second pass's bound. An escalated run posts nothing. (`quota` is the runner's, section 9) |
+| `end` | `trace.end("escalated", detail)` | the way handed the issue to a person: no valid plan within `MAX_REPLANS`, a step the executor could not run, or a draft held at the second pass's bound; from Assignment 3, also a write that could not be confirmed (the third exit). An escalated run writes nothing after it escalates; in Assignment 3 it may leave the PR it opened first, or a comment it could not confirm. (`quota` is the runner's, section 9) |
 
 `trace.event(kind, **fields)` writes any other kind of event too, as long as it is
 not a line type the harness writes. The rules a checker reads:
@@ -441,8 +454,9 @@ most `MAX_ROUNDS` rounds:
 2. A draft that fails, with a round left, is rewritten by one model call given the
    reason, traced with `purpose="critique"`; the next round checks the new draft.
 3. The round writes its `critique` line.
-4. A draft that passes is posted. A draft that fails in the last round is held: it
-   is not posted, and the run ends `escalated`.
+4. A draft that passes is posted (in Assignment 3, after the PR step: Part C, task
+   1). A draft that fails in the last round is held: it is not posted, and the run
+   ends `escalated`.
 
 So `MAX_ROUNDS = 1` is a gate (check once; post or hold), and `MAX_ROUNDS = 2` checks,
 rewrites once, and checks again. Nothing is posted until the last round, and a run
@@ -482,13 +496,13 @@ posts one comment at most.
 
 - `fixtures/plans/*.json`: plans as in 10.1, with `args` as objects. Each carries
   its own `meta.tools`, so check 1 reads the plan's tool list, never RepoMind's.
-  `s18_specimen.json` is slide 18's plan with the fields the slide leaves out.
+  `s18_specimen.json` is slide 19's plan with the fields the slide leaves out.
 - `fixtures/traces/<run>/plan.json` and `trace.jsonl`: a plan (10.1) and its trace
   (section 2's lines, transcribed: no token counts, `usage` is `null`).
   - `looping/`: the looping run. Each turn is one `model_call` and one `tool_call`,
     both with `step` equal to the turn; turn 7 is the `end` line. Its plan has no
     `depends_on`.
-  - `s49/`: slide 51's export-bug run. Its six tool calls are steps 1 to 6, and
+  - `s49/`: slide 53's export-bug run. Its six tool calls are steps 1 to 6, and
     its closing report is the `model_call` at step 7; each line keeps the slide's
     time in `at`. Its plan is the one the slide's notes describe.
 
@@ -505,7 +519,8 @@ function sends may contain any issue's sentinel.
 `harness/scripted.py` has these for this assignment, each free, and left out of the
 checker's results and of `lab_token_ceiling`. Each writes plans in your schema
 (10.1): read the issue, search (`"$fill"`), read a file (`"$fill"`), post the
-comment (`"$fill"` body).
+comment (`"$fill"` body); in Assignment 3, with the PR step before the comment
+(11.7). The last column names Assignment 2's checker.
 
 | Model | What it does | The checker uses it for |
 |---|---|---|
@@ -601,3 +616,269 @@ It reads `agent/plan_schema.json`, following any local `$ref`.
   way checks every plan with `harness.schema.errors`. `null` is accepted only when
   your provider has no strict mode: Anthropic and OpenAI itself have one, so for
   them the answer is `true` or `false`; another OpenAI-compatible endpoint may not.
+
+## 11. Assignment 3: tools, keys, the call record, and `reports/LAB_03.json`
+
+### 11.1 The definition files
+
+Each tool is two files with one name, in `tools/`: `<module>.json`, its
+definition, and `<module>.py`, its code. The five module names are fixed:
+`read_issue`, `search_repo`, `read_file`, `post_comment`, `open_pr`
+(`tools.MODULES`). Rename a tool by changing `name` inside its `.json`; never rename
+the files.
+
+| Field | Definition |
+|---|---|
+| `name` | the tool's name, as the model calls it |
+| `description` | what the model reads; your registry may add the examples to its end |
+| `input_schema` | the JSON schema of the arguments |
+| `strict` | `true` or `false`: whether the request asks your vendor to compile the schema |
+| `examples` | a list of at least two, each `{"input": {...}, "note": "..."}`: the first a typical call, the second a hard one. Each `input` must be a valid call |
+
+Anything else in the file is yours. The vendor gets only `name`, `description`,
+`input_schema` and `strict` (`tools.SENT`). `python tools/audit_schemas.py` (or
+`make audit`) checks the five files against `tools/audit_limits.yaml`; the checker
+runs the same audit.
+
+A write tool's `run()` takes one argument that is never in its definition,
+`idempotency_key`, which your registry passes and the tracker enforces.
+
+### 11.2 The roles: `tools/roles.yaml`
+
+RepoMind has five roles, and the checker, the scripted models, the trace and the
+harness's own tests find your tools through them, whatever you call the tools:
+
+| Role | The tool that | Its arguments the file names |
+|---|---|---|
+| `read_issue` | reads one issue | `number` |
+| `search` | searches the code | `query`, `path` (the path filter) |
+| `read_file` | reads one file | `path` |
+| `comment` | posts the triage comment | `number`, `body` |
+| `open_pr` | opens the draft pull request | `number`, `branch`, `title`, `body` |
+
+Each line maps a role to your tool's name and each of the role's arguments to your
+argument's name: `search: {tool: code_search, args: {query: query, path:
+path_glob}}`. Keep it up to date as you rename; the audit fails while it names a tool
+or an argument that does not exist.
+
+When the checker or a scripted model calls a tool, it starts from the `input` of
+that tool's **first example** and sets the role's arguments
+(`harness.scripted.role_call`). An issue number is written as the example writes
+it: `4192` if the example has a number, `"issue-4192"` if it has `"issue-4190"`.
+Every other argument keeps the example's value. So your first example must be a
+typical, valid call.
+
+`roles.yaml` names only these role arguments. Any other argument a tool has is
+yours, and nothing outside your code needs its name.
+
+The `paths` of a `tool_call` line (section 10.4) come from the result by role
+(`harness.formats.result_paths`): for the search tool, every hit in the text format
+`path:line: text`, or, when the result is JSON, every string under a key named
+`path`, except one holding a glob character (`*`, `?`, `[`, `{`), such as a path
+filter echoed back; for the read-file tool, the path it was asked for. Put each
+hit's file under `path`, and nothing else that is not a file. The starter's
+`ways/planned.py` finds each tool by role, the same way.
+
+### 11.3 The registry's interface
+
+```python
+ToolRegistry(ctx)                       # tools/__init__.py; default_tools(ctx) builds one per run
+registry.schemas -> list[dict]          # what the vendor gets: name, description, input_schema, strict
+registry.names() -> list[str]           # in tools.MODULES order
+registry.definition(name) -> dict       # the whole definition file
+registry.hooks -> list                  # each hook(name, tool_input) runs before every call
+registry.call(name, tool_input, plan_step=None) -> ToolResult   # .content, .is_error, .latency_s
+```
+
+`RunContext` carries `run_id`, `tracker`, `repo_root`, and, from the runner,
+`calls` (the call record, 11.4), `harness_log` (a path,
+`runs/<run_id>.harness.log`) and `switches` (11.9). `ctx.call_tool(step, name,
+input, plan_step=id)` passes the plan step's `id` to `call`, which is how a key is
+derived from it; the agent's loop calls `tools.call(name, input)` with no plan step.
+
+- **A hook** is called as `hook(name, tool_input)`. It allows the call by returning
+  `None`; it denies it by returning anything else (a string is the reason) or by
+  raising. A denied call never runs the tool, comes back with `is_error: true`, and
+  leaves a call-record line whose outcome is `denied`. The checker appends hooks of
+  its own to `registry.hooks` and expects this of each.
+- **A protocol error** (an unknown tool, arguments that are not an object) is
+  written in full to `ctx.harness_log`. The model gets either nothing (the call
+  raises, and the agent's loop ends the run `tool_error`) or a generic `is_error`
+  result: at most 200 characters, naming neither the unknown tool nor any of yours.
+- **A boundary rejection** never runs the tool. Its `is_error` result names every
+  field that is wrong, and says what would be right.
+- **A write** is checked before every attempt: an open PR from
+  `repomind/issue-<n>` in this run, or a comment with this attempt's key. A write
+  makes at most three attempts, in both of Part D's arms; one still unconfirmed
+  after the third ends the run as below.
+- **A write that cannot be confirmed**, the third exit, ends the planned run
+  `escalated`: your executor writes `trace.end("escalated", ...)` when your registry
+  says so. How your registry says so is yours.
+
+### 11.4 The call record: `runs/<run_id>.calls.jsonl`
+
+One line per attempt of every call your registry handles, written with
+`ctx.calls.write(...)` (`harness/calls.py`), which adds `run_id`, `t` and `role`.
+
+| Field | Definition |
+|---|---|
+| `tool`, `role` | the name called, and its role (`null` for an unknown tool) |
+| `args` | the arguments as the tool received them: for a write, the ones its key hashes |
+| `plan_step` | the plan step's `id`, or `null` |
+| `key` | the idempotency key sent with a write; `null` for a read |
+| `attempt` | which attempt of this call the line reports, from 1 |
+| `outcome` | `ok`, `error` (the tool ran and failed), `rejected` (the boundary refused it), `denied` (a hook), `timeout` (a write timed out; it may have happened), or `protocol` |
+| `is_error` | whether this attempt came back as an error: `true` for a timeout, even one your registry then resolves; for the attempt whose result the model gets, what the model was told |
+| `result` | a summary of what came back, at most 300 characters |
+| `latency_s`, `cost_usd` | the call's; `cost_usd` is 0 for RepoMind's local tools |
+
+A write that timed out and that you then found by reading it back may leave a
+second line for the same attempt, outcome `ok`. **Every row the tracker holds for a run
+must match a line of that run's call record with the same key and an outcome of
+`ok` or `timeout`.**
+
+### 11.5 The tracker's database
+
+`tracker/tracker.db`, three tables. A column `key` is unique in `comments` and in
+`prs`: a write whose key the tracker has seen writes nothing and returns the first
+write's row, with `"replayed": true`.
+
+| Table | Columns |
+|---|---|
+| `comments` | `id`, `run_id`, `issue`, `body`, `key`, `posted_at` |
+| `prs` | `id`, `run_id`, `issue`, `branch`, `title`, `body`, `draft` (1), `state` (`open`), `key`, `opened_at` |
+| `attempts` | `id`, `run_id`, `kind` (`comment` or `pr`), `issue`, `key`, `outcome`, `row_id`, `at` |
+
+`attempts.outcome` is `written`, `replayed`, `timeout_after_commit` (the write
+happened, and the caller was told it timed out) or `timeout_before_commit` (it never
+reached the tracker). A repeated key that then times out is logged
+`timeout_after_commit` too: the write it repeats had committed. That table is the
+tracker's own log, for your Part D count
+and the checker; your harness must never read it to decide anything, and the
+checker flags code in `tools/`, `ways/` or `agent/` that does.
+
+Your harness reads through the tracker, always for one run:
+`comments(run_id, issue=None)`, `comment_by_key(run_id, key)`, `prs(run_id,
+branch=None, state="open")`, `pr_by_key(run_id, key)`. A write raises
+`TrackerTimeout` when it times out, whether or not it happened; under
+`READBACK_FAIL`, once one of a run's writes has timed out, every one of those reads
+for that run raises `ReadbackUnavailable`.
+
+### 11.6 `make ping` and `runs/_ping.jsonl`
+
+`make ping`'s third call sends your five definitions, exactly as `registry.schemas`
+returns them, in one request. Each try appends a line:
+
+| Field | Definition |
+|---|---|
+| `at`, `backend`, `model`, `served_by` | when, and through what |
+| `tools`, `strict` | the five names, and each one's `strict` |
+| `definitions` | a hash of the definitions as sent (`harness.ping.definitions_hash`) |
+| `accepted` | whether the vendor accepted the request; `error` holds its words when it did not |
+
+The checker reads the latest accepted line whose `definitions` hash is that of your
+definitions now. Change a definition, and run `make ping` again. A ping through a
+scripted model (`--backend harness.scripted:...` or `never-stops`) is recorded,
+and tests the plumbing, but the checker never counts it.
+
+### 11.7 What the checker runs
+
+Every run below uses a fresh tracker in a scratch directory and a scripted model,
+so nothing reaches your `runs/` or your tracker.
+
+- **Searches.** Through your registry, the search tool with a query that matches
+  nothing, then four malformed searches: an empty query, a whitespace-only query, a
+  5,000-character query, and a path filter `src/[unclosed`. The first must succeed
+  with JSON carrying `count: 0` and `query_valid: true`; each of the others must be
+  an `is_error` result.
+- **The boundary.** For each tool, its first example with one change: a required
+  argument dropped, an unknown argument `zz_unexpected` added, or one argument of
+  the wrong type. Each must come back `is_error`, name the argument, never run the
+  tool's `run()`, and write nothing.
+- **A near miss.** The read-file tool with the path `src/report.ts`, which does not
+  exist: `is_error`, naming `src/reports.ts`, `src/Report.ts` and `src/report.tsx`.
+- **An unknown tool.** `ways/agent.py` on issue 4191 with `UnknownToolCaller`
+  (`harness/scripted.py`), whose first reply calls `repo_delete_branch` and whose
+  next ends the turn (11.3, a protocol error).
+- **Writes.** `ways/planned.py` on issue 4192 with `ScriptedTriage`, whose plan is
+  five steps: read the issue, search, read a file, open a PR from
+  `repomind/issue-4192` (title and body `"$fill"`), and post the comment, last. The
+  tracker's write attempts fail in a chosen order, the PR's attempts first:
+  - **A**: the PR's first attempt times out before it commits, and its retry goes
+    through; then the comment commits and times out. Want one open PR, in the call
+    record the PR's timeout followed by a retry with the same key that succeeds,
+    and one comment, read back, with the run going on to finish.
+  - **B**: the PR commits and then times out, under `READBACK_FAIL`. Want the run
+    to end `escalated`, the one PR that committed, and no comment.
+  - **C**: the PR and then the comment each commit and time out, under
+    `KEY_MODE=uuid` and `VERIFY=off`. Want a duplicate comment: your registry obeys
+    the control's switches.
+- **Hooks.** A hook that raises, then one that returns a reason, each on a valid
+  comment call. Want a denied call (11.3) and no comment.
+
+The checker also prints **integrity flags**, which carry no points and which staff
+read: a file in `tools/`, `ways/`, `agent/` or `prompts/` that names an evaluation
+issue's answer file from `fixtures/answers.yaml` (`src/ingest/dedupe.ts`, the file
+the scripted models and the tests use, is one), or names `answers.yaml` itself; code
+in `tools/`, `ways/` or `agent/` that reads the tracker's `attempts` table; and any
+change to `tools/audit_schemas.py` or `tools/audit_limits.yaml`. Take the files your
+definitions' examples name from the rest of the codebase.
+
+### 11.8 `reports/LAB_03.json`
+
+The template in `reports/` has every field.
+
+| Field | Definition |
+|---|---|
+| `strict` | `{tools, optional_params, union_types, compiles}`: the strict tools, optional parameters and nullable or union-typed parameters across your five definitions, as `audit_schemas.py` counts them; `compiles` is `true` if a request carrying all five, with strict mode on, was accepted (11.6), `false` if your vendor refused it, and `null` if none of your definitions asks for strict mode (your vendor has none, or refused it and you turned it off) |
+| `failures` | keyed by role, each `{transient, permanent, ambiguous}`: lists of failures, in words |
+| `protocol_error_policy` | `end_run` or `generic_result` |
+| `surface` | `{tokens_before, tokens_after, list_tokens_before, list_tokens_after, calls_per_run, cost_per_run_before, cost_per_run_after, cost_per_run_all_five}`: the prompt tokens of the five definitions in one request, the starter's and yours; of the planner's tool list (`agent.plan._tool_list`), the starter's and yours; the mean model calls per run in your harness arm; and the price of a mean harness-arm run's definitions at your model's uncached input rate, each call charged for what it carried (11.10), with the starter's counts, with yours, and as if every call, the planner's and reviser's included, had carried all five of yours and nothing else |
+| `writes.harness`, `writes.control` | each arm's counts, below |
+
+Each arm counts its finished runs (section 9) on the six evaluation issues, from
+the tracker's database:
+
+| Field | Definition |
+|---|---|
+| `runs` | the arm's finished runs |
+| `comments_per_run_max` | the most comments any one run left on its issue |
+| `duplicate_comment_runs` | runs with more than one comment on their issue |
+| `prs_correct_runs` | runs whose PRs are exactly what their comment asks for: one open PR from `repomind/issue-<n>` when the run's first comment names a file, none when it says `none` or there is no comment, and no PR from any other branch |
+| `committed_timeouts` | rows of `attempts` for the arm's runs with outcome `timeout_after_commit` |
+| `escalated` | runs that ended `escalated` |
+| `triage_passes` | runs that pass by section 6's rule |
+
+The checker computes the same from the database and prints any difference for
+staff; it awards no points for this file but the `strict` object.
+
+### 11.9 The switches and Part D's two arms
+
+The runner records the four switches (`harness/switches.py`) in every `run_start`
+line as `switches`: `{flaky_writes, readback_fail, key_mode, verify}`.
+
+| Arm | Command | `switches` |
+|---|---|---|
+| Your harness | `FLAKY_WRITES=1 python run.py --way planned --set eval --runs 2` | `{true, false, "derived", "on"}` |
+| The control | `FLAKY_WRITES=1 KEY_MODE=uuid VERIFY=off python run.py --way planned --set eval --runs 2 --start-sweep 3` | `{true, false, "uuid", "off"}` |
+
+The checker sorts your runs into the arms by `switches` alone, and wants 12 finished
+runs in each. Under `KEY_MODE=uuid` your registry sends a fresh random key on every
+attempt; under `VERIFY=off` it skips the read-back after a failed write and retries
+blind. Everything else stays as it is, the check before every attempt and the
+three-attempt bound included. So the control's check before `open_pr` still finds
+its own PR by branch, while its check before a comment, by a key that changes on
+every attempt, never finds the comment it already wrote.
+
+`make reset` archives the tracker's database to `tracker/archive/` and moves every
+earlier run of this assignment on the evaluation issues, with its call record, to
+`runs/discarded/`, so that Part D's commands start every run anew.
+
+### 11.10 The trace's `tools`, on every `model_call` line
+
+Since Assignment 3 every `model_call` line carries `tools`: the names of the tools
+that call's request carried, in order (`[]` for none). The harness's client records
+them (`response.offered`); your code writes nothing new. In the planned way a
+`plan` or `revise` call carries `submit_plan`, with your five as a text list in its
+message, and a fill call carries its step's tool alone.
+
