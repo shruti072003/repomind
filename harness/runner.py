@@ -12,10 +12,20 @@ For every run the runner (not your code, not the model):
     the progress file's setting (--notes) on ctx, and records both in run_start;
   - appends the run's totals to runs/_ledger.jsonl, and refuses to start new
     runs once the assignment's token ceiling is spent;
-  - on the evaluation issues (the measured runs), skips the (issue, sweep) pairs
-    this configuration (way, --critique, --notes, the four switches, backend) has
-    already finished, so running the same command again resumes it; runs on the
-    development issues always run anew;
+  - runs every run anew: in Assignment 4 the same issue runs many times on
+    purpose (the crash matrix), so no finished run is ever skipped;
+  - with run.py --die-after-step N or --die-during-step N, stops the process
+    with kill -9 at plan step N, counted in the order the plan's steps first call
+    a tool: after step N's tool call returns, or during it (for a write, once the
+    tracker has committed it and before the reply comes back; for a read, before
+    it runs). A killed run has no run_end line; its ledger row is written first,
+    so its tokens still count against the assignment's ceiling;
+  - with run.py --resume <run_id>, runs a crashed run's way again under the same
+    run_id, backend and switches, appending to its trace after a resume line and
+    to its call record (resume_run(), below);
+  - on a development issue, 4191 or 4192, gives the client a request record,
+    runs/<run_id>.requests.jsonl, where every model request is written before it
+    is sent (Part F reads what each call was sent from it);
   - stops the whole sweep when the vendor's daily quota is spent: the run it
     interrupted ends "quota", which never counts as finished; a run whose calls
     are still refused for rate limits after every retry ends "rate_limited", which
@@ -23,9 +33,8 @@ For every run the runner (not your code, not the model):
 
 `python run.py --discard ...` moves a configuration's runs, their call records and
 their rows in the tracker to runs/discarded/ (discard(), below); their tokens stay
-in the ledger. `make reset` moves every earlier run of this assignment on the
-evaluation issues there too (set_aside_evaluation_runs(), below), and archives the
-tracker's database.
+in the ledger. `make reset` archives the tracker's database and leaves runs/ as it
+is: each matrix's runs stay where the checker reads them.
 
 A run that raises is recorded with its error and the sweep carries on.
 """
@@ -34,6 +43,9 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
+import signal
+import sys
 import threading
 import time
 import traceback
@@ -47,8 +59,9 @@ from harness import switches as switch_board
 from harness.backends import REAL_BACKENDS, DailyQuotaReached, RateLimited, make_backend
 from harness.calls import CallRecord
 from harness.client import BudgetExceeded, ModelClient, ToolCall
-from harness.formats import CRITIQUE_MODES, NOTES_MODES, UNFINISHED
+from harness.formats import CRITIQUE_MODES, NOTES_MODES, RECORDED_ISSUES, UNFINISHED
 from harness.pricing import PriceSheet
+from harness.roles import WRITES, role_of
 from harness.settings import Settings, load_settings
 from harness.trace import TraceWriter
 from harness.trace import read_trace
@@ -75,6 +88,21 @@ class WayContext:
     critique: str = "off"         # Assignment 2, Part D: off | self | external (run.py --critique)
     notes: str = "off"            # Assignment 2, Part G: off | on (run.py --notes)
     runs_dir: Path | None = None  # where this run's trace is; root/runs unless a checker says otherwise
+    die: tuple | None = None      # Assignment 4: ("after" | "during", N), from run.py --die-after-step / --die-during-step
+    on_die: object = None         # the runner's: stops the process, once
+
+    def __post_init__(self):
+        self.steps_run: list[str] = []   # plan steps, in the order each first called a tool
+        self._armed = False
+
+    def step_number(self, plan_step) -> int | None:
+        """The plan step's number, counted in the order the plan's steps first call a
+        tool: 1 for the first. None outside a plan."""
+        if plan_step is None:
+            return None
+        if str(plan_step) not in self.steps_run:
+            self.steps_run.append(str(plan_step))
+        return self.steps_run.index(str(plan_step)) + 1
 
     @property
     def progress_path(self) -> Path:
@@ -90,10 +118,25 @@ class WayContext:
         `plan_step` is the id of the plan step this call runs for (Assignment 2's
         executor passes it on every call); it goes on the tool_call line, and to
         the registry, which derives a write's key from it (Assignment 3)."""
+        number = self.step_number(plan_step)
+        if self.die and self.die == ("during", number) and not self._armed:
+            self._armed = True
+            if role_of(name) in WRITES:   # once the tracker commits this write, before its reply
+                run_id = self.run_id
+                self.tracker.on_commit = lambda committed, kind: (
+                    self._die(f"during step {number}: {name} committed, before its reply") if committed == run_id else None)
+            else:
+                self._die(f"during step {number}: {name}, before it returned")
         call = ToolCall(id=f"code-{name}-{step}", name=name, input=tool_input)
         result = self.tools.call(name, tool_input, plan_step=plan_step)
         self.trace.tool_call(step, call, result, plan_step=plan_step)
+        if self.die and self.die == ("after", number):
+            self._die(f"after step {number}: {name} returned")
         return result
+
+    def _die(self, when: str) -> None:
+        if callable(self.on_die):
+            self.on_die(when)
 
     def prompt(self, name: str) -> str:
         """Read prompts/<name>. Keep every prompt you write in prompts/."""
@@ -133,7 +176,8 @@ class Ledger:
 
 def run_once(way: str, issue: int, sweep: int, backend_name: str, *, settings: Settings,
              prices: PriceSheet, tracker: Tracker, root: Path, runs_dir: Path,
-             critique: str = "off", notes: str = "off", switches: dict | None = None) -> dict:
+             critique: str = "off", notes: str = "off", switches: dict | None = None,
+             die: tuple | None = None, ledger: "Ledger | None" = None) -> dict:
     run_id = f"{way}-{issue}-s{sweep:02d}-{uuid.uuid4().hex[:6]}"
     switches = dict(switches or switch_board.current())
     backend = make_backend(backend_name, settings)
@@ -142,14 +186,46 @@ def run_once(way: str, issue: int, sweep: int, backend_name: str, *, settings: S
         "lab": LAB, "way": way, "issue": issue, "sweep": sweep, "backend": backend_name,
         "model": model, "settings": settings.digest(), "price_sheet": prices.read_date,
         "critique": critique, "notes": notes, "switches": switches,
+        "die": {"when": die[0], "step": die[1]} if die else None,
         "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
     })
-    client = ModelClient(backend, prices, session_ceiling=settings.session_token_ceiling)
+    client = ModelClient(backend, prices, session_ceiling=settings.session_token_ceiling,
+                         requests=request_record(runs_dir, run_id, issue), run_id=run_id)
     tools = default_tools(RunContext(run_id=run_id, tracker=tracker, repo_root=root / "fixtures" / "repo",
                                      calls=CallRecord(runs_dir / f"{run_id}.calls.jsonl", run_id, root),
                                      harness_log=runs_dir / f"{run_id}.harness.log", switches=switches))
     ctx = WayContext(run_id, issue, client, tools, trace, tracker, settings, root,
-                     critique=critique, notes=notes, runs_dir=runs_dir)
+                     critique=critique, notes=notes, runs_dir=runs_dir, die=die)
+    base = {"run_id": run_id, "way": way, "issue": issue, "sweep": sweep, "backend": backend_name,
+            "critique": critique, "notes": notes}
+    ctx.on_die = _killer(base, client, ledger)
+    return _run_way(way, ctx, trace, client, base)
+
+
+def request_record(runs_dir: Path, run_id: str, issue: int) -> Path | None:
+    """Part F's request record, for a run on a development issue; None for any other."""
+    return runs_dir / f"{run_id}.requests.jsonl" if issue in RECORDED_ISSUES else None
+
+
+def _killer(base: dict, client: ModelClient, ledger: "Ledger | None"):
+    """kill -9 for run.py --die-*: the ledger row first, so the run's tokens are counted;
+    then a line naming the run, and the process ends where it stands."""
+    def kill(when: str) -> None:
+        totals = client.totals()
+        row = {**base, "total_tokens": totals["total_tokens"], "cost_usd": totals["cost_usd"], "error": None,
+               "quota": False, "rate_limited": False, "killed": when, "finished": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        if ledger is not None:
+            ledger.append(row)
+        print(f"killed {base['run_id']} {when}; resume it with: python run.py --resume {base['run_id']}",
+              file=sys.stderr, flush=True)
+        sys.stdout.flush()
+        if hasattr(signal, "SIGKILL"):
+            os.kill(os.getpid(), signal.SIGKILL)
+        os._exit(137)
+    return kill
+
+
+def _run_way(way: str, ctx: WayContext, trace: TraceWriter, client: ModelClient, base: dict) -> dict:
     error = None
     try:
         importlib.import_module(f"ways.{way}").run(ctx)
@@ -171,12 +247,67 @@ def run_once(way: str, issue: int, sweep: int, backend_name: str, *, settings: S
         error = f"{type(exc).__name__}: {exc}\n{traceback.format_exc(limit=4)}"
     totals = client.totals()
     trace.run_end(totals, error)
-    return {"run_id": run_id, "way": way, "issue": issue, "sweep": sweep, "backend": backend_name,
-            "critique": critique, "notes": notes, "total_tokens": totals["total_tokens"], "cost_usd": totals["cost_usd"],
+    return {**base, "total_tokens": totals["total_tokens"], "cost_usd": totals["cost_usd"],
             "error": error.splitlines()[0] if error else None,
             "quota": bool(error and error.startswith("DailyQuotaReached")),
             "rate_limited": bool(error and error.startswith("RateLimited")),
-            "finished": time.strftime("%Y-%m-%dT%H:%M:%S")}
+            "steps_run": len(ctx.steps_run), "finished": time.strftime("%Y-%m-%dT%H:%M:%S")}
+
+
+def resume_run(run_id: str, *, root: Path = ROOT, over_budget: bool = False, log=print) -> dict:
+    """run.py --resume <run_id>: run a crashed run's way again under the same run_id.
+
+    The trace is reopened and goes on after a resume line; the call record and the
+    harness log are appended to. The run keeps its own backend, way, issue, second
+    pass, notes and switches, whatever the environment says now. Your way tells a
+    resume from a fresh run by asking your checkpointer for this run_id's last
+    checkpoint."""
+    runs_dir = root / "runs"
+    path = runs_dir / f"{run_id}.jsonl"
+    if not path.exists():
+        raise SystemExit(f"no trace runs/{run_id}.jsonl: give the run_id of a crashed run (ls -t runs | head -3)")
+    records = read_trace(path)
+    start = records[0] if records and records[0].get("type") == "run_start" else None
+    if start is None:
+        raise SystemExit(f"runs/{run_id}.jsonl does not start with a run_start line")
+    if start.get("lab") != LAB:
+        raise SystemExit(f"{run_id} is an Assignment {start.get('lab')} run; this repository resumes Assignment {LAB}'s")
+    if any(r.get("type") == "run_end" for r in records):
+        raise SystemExit(f"{run_id} has a run_end line: it finished, so there is nothing to resume")
+    switches = {**switch_board.DEFAULTS, **(start.get("switches") or {})}
+    if switch_board.current() != switches:
+        on = [f"{k.upper()}={v if isinstance(v, str) else int(v)}" for k, v in switches.items()
+              if v != switch_board.DEFAULTS[k]]
+        log("resuming with this run's own switches (" + (" ".join(on) or "none set") + "), not the environment's")
+    settings = load_settings(root / "settings.yaml")
+    prices = PriceSheet(root / "pricing.yaml")
+    backend_name = start.get("backend")
+    if backend_name in REAL_BACKENDS and settings.model != start.get("model"):
+        log(f"note: settings.yaml now names {settings.model}; this run started on {start.get('model')}")
+    ledger = Ledger(runs_dir / "_ledger.jsonl")
+    if not is_free(backend_name or "") and not over_budget and ledger.spent_tokens() >= settings.lab_token_ceiling:
+        raise SystemExit("lab token ceiling reached; no resume. Ask before passing --over-budget.")
+    tracker = Tracker(root, flaky=bool(switches.get("flaky_writes")), readback_fail=bool(switches.get("readback_fail")))
+    backend = make_backend(backend_name, settings)
+    model = settings.model if backend_name in REAL_BACKENDS else getattr(backend, "name", backend_name)
+    trace = TraceWriter(path, run_id, {
+        "resumed": sum(1 for r in records if r.get("type") == "resume") + 1, "backend": backend_name,
+        "model": model, "switches": switches, "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }, resume=True)
+    client = ModelClient(backend, prices, session_ceiling=settings.session_token_ceiling,
+                         requests=request_record(runs_dir, run_id, start["issue"]), run_id=run_id)
+    tools = default_tools(RunContext(run_id=run_id, tracker=tracker, repo_root=root / "fixtures" / "repo",
+                                     calls=CallRecord(runs_dir / f"{run_id}.calls.jsonl", run_id, root),
+                                     harness_log=runs_dir / f"{run_id}.harness.log", switches=switches))
+    ctx = WayContext(run_id, start["issue"], client, tools, trace, tracker, settings, root,
+                     critique=start.get("critique") or "off", notes=start.get("notes") or "off", runs_dir=runs_dir)
+    base = {"run_id": run_id, "way": start.get("way"), "issue": start["issue"], "sweep": start.get("sweep"),
+            "backend": backend_name, "critique": ctx.critique, "notes": ctx.notes, "resumed": True}
+    row = _run_way(start.get("way"), ctx, trace, client, base)
+    ledger.append(row)
+    flag = f"  ERROR {row['error']}" if row["error"] else ""
+    log(f"{row['run_id']:<32} {row['total_tokens']:>9,} tok  ${row['cost_usd']:.4f}  resumed{flag}")
+    return row
 
 
 def run_header(path: Path) -> dict | None:
@@ -198,8 +329,8 @@ def same_configuration(start: dict, way: str, critique: str, notes: str, switche
 
 
 def is_trace(path: Path) -> bool:
-    """A run's trace, runs/<run_id>.jsonl: not the ledger, not a call record."""
-    return not path.name.startswith("_") and not path.name.endswith(".calls.jsonl")
+    """A run's trace, runs/<run_id>.jsonl: not the ledger, a call record or a request record."""
+    return not path.name.startswith("_") and not path.name.endswith((".calls.jsonl", ".requests.jsonl"))
 
 
 def finished_pairs(runs_dir: Path, way: str, critique: str, notes: str, backend_name: str,
@@ -229,8 +360,8 @@ def to_run(sweeps, issues, done: set, eval_issues: set) -> list[tuple[int, int]]
 
 def discard(way: str, issues: list[int], *, critique: str = "off", notes: str = "off", root: Path = ROOT,
             switches: dict | None = None, log=print) -> int:
-    """Move this configuration's runs on these issues, with their call records, harness
-    logs and progress files, to runs/discarded/, and their rows in the tracker to
+    """Move this configuration's runs on these issues, with their call records, request
+    records, harness logs and progress files, to runs/discarded/, and their rows in the tracker to
     runs/discarded/tracker_rows.jsonl. Their tokens stay in the ledger."""
     runs_dir = root / "runs"
     dest = runs_dir / "discarded"
@@ -243,7 +374,7 @@ def discard(way: str, issues: list[int], *, critique: str = "off", notes: str = 
             continue
         dest.mkdir(parents=True, exist_ok=True)
         path.rename(dest / path.name)
-        for suffix in (".progress.json", ".calls.jsonl", ".harness.log"):
+        for suffix in (".progress.json", ".calls.jsonl", ".requests.jsonl", ".harness.log"):
             extra = runs_dir / f"{start['run_id']}{suffix}"
             if extra.exists():
                 extra.rename(dest / extra.name)
@@ -259,36 +390,9 @@ def discard(way: str, issues: list[int], *, critique: str = "off", notes: str = 
     return len(moved)
 
 
-def set_aside_evaluation_runs(root: Path = ROOT, log=print) -> int:
-    """make reset's other half: move every run of this assignment on the evaluation
-    issues, whatever its configuration or backend, with its call record, harness log
-    and progress file, to runs/discarded/. Their rows in the tracker go with the
-    archived database, and their tokens stay in the ledger. Without this, a run made
-    before the reset would be resumed past (it is finished) and checked against an
-    empty tracker."""
-    runs_dir = root / "runs"
-    dest = runs_dir / "discarded"
-    issues = set(Tracker(root, flaky=False, readback_fail=False).issue_numbers("eval"))
-    moved = 0
-    for path in sorted(runs_dir.glob("*.jsonl")):
-        start = run_header(path) if is_trace(path) else None
-        if not start or start.get("lab") != LAB or start.get("issue") not in issues:
-            continue
-        dest.mkdir(parents=True, exist_ok=True)
-        path.rename(dest / path.name)
-        for suffix in (".progress.json", ".calls.jsonl", ".harness.log"):
-            extra = runs_dir / f"{start['run_id']}{suffix}"
-            if extra.exists():
-                extra.rename(dest / extra.name)
-        moved += 1
-    if moved:
-        log(f"moved {moved} earlier runs on the evaluation issues to runs/discarded/; their tokens stay in the ledger")
-    return moved
-
-
 def run_sweeps(way: str, issues: list[int], sweeps: range, backend_name: str | None = None, *,
                jobs: int | None = None, over_budget: bool = False, root: Path = ROOT,
-               critique: str = "off", notes: str = "off", log=print) -> list[dict]:
+               critique: str = "off", notes: str = "off", die: tuple | None = None, log=print) -> list[dict]:
     if critique not in CRITIQUE_MODES or notes not in NOTES_MODES:
         raise SystemExit(f"--critique is one of {CRITIQUE_MODES}, --notes one of {NOTES_MODES}")
     switches = switch_board.current()
@@ -305,12 +409,9 @@ def run_sweeps(way: str, issues: list[int], sweeps: range, backend_name: str | N
     tracker = Tracker(root)
     runs_dir = root / "runs"
     ledger = Ledger(runs_dir / "_ledger.jsonl")
-    done = finished_pairs(runs_dir, way, critique, notes, backend_name, switches)
-    plan = to_run(sweeps, issues, done, set(tracker.issue_numbers("eval")))
-    skipped = len(sweeps) * len(issues) - len(plan)
-    if skipped:
-        log(f"skipping {skipped} runs on the evaluation issues that this configuration has already finished "
-            "(development runs always run anew)")
+    plan = [(sweep, issue) for sweep in sweeps for issue in issues]   # every run runs anew
+    if die and len(plan) != 1:
+        raise SystemExit("--die-after-step and --die-during-step kill one run: give one issue (--issues N) and --runs 1")
     results: list[dict] = []
     stop = threading.Event()
     quota_said = threading.Event()
@@ -328,8 +429,11 @@ def run_sweeps(way: str, issues: list[int], sweeps: range, backend_name: str | N
                 return None
         row = run_once(way, issue, sweep, backend_name, settings=settings, prices=prices,
                        tracker=tracker, root=root, runs_dir=runs_dir, critique=critique, notes=notes,
-                       switches=switches)
+                       switches=switches, die=die, ledger=ledger)
         ledger.append(row)
+        if die:
+            log(f"warning: --die-{die[0]}-step {die[1]} never fired: the run called tools for "
+                f"{row['steps_run']} plan steps and finished uncrashed. Run the command again, or check the step number.")
         flag = f"  ERROR {row['error']}" if row["error"] and not (row["quota"] or row["rate_limited"]) else ""
         log(f"{row['run_id']:<32} {row['total_tokens']:>9,} tok  ${row['cost_usd']:.4f}{flag}"
             + ("  stopped: daily quota" if row["quota"] else "")

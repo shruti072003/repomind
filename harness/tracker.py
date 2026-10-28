@@ -1,7 +1,10 @@
 """The mock issue tracker, and the mock remote that holds pull requests.
 
 Issues are Markdown files in fixtures/issues/ (evaluation) and
-fixtures/issues/dev/ (development), each with a small front-matter header.
+fixtures/issues/dev/ (development), each with a small front-matter header. From
+Assignment 4 an issue can carry its discussion: the comments people wrote on it,
+under a "## Discussion" heading, one "### author · date" entry each (checks/
+FORMATS.md, section 12.7). issue() returns them as `discussion`.
 Comments and pull requests (PRs) live in a SQLite database, tracker/tracker.db
 (checks/FORMATS.md, section 11.5, gives its tables).
 
@@ -11,7 +14,7 @@ Three rules hold for every write and every read:
   harness, not the model. That stamp is what makes a run attributable.
 - **Every read is scoped to one run.** A run sees only its own comments and PRs,
   so a check before a write in run 2 never finds run 1's PR. The model never sees
-  comments at all: read_issue returns the issue alone.
+  a comment a run wrote: read_issue returns the issue and its fixture discussion.
 - **A write may carry an idempotency key**, and the tracker accepts each key once:
   a unique constraint on the key column. A second write with a key the tracker has
   seen writes nothing and returns the first write's row, marked "replayed": true.
@@ -26,8 +29,11 @@ The tracker can lie, when a switch says so (harness/switches.py):
   comments and PRs raises ReadbackUnavailable.
 
 The tracker logs every write attempt it receives in its `attempts` table, and what
-happened to it. That log is the tracker's, for counting in Part D and for the
-checker; your harness must not read it to decide anything.
+happened to it. That log is the tracker's, for counting and for the checker; your
+harness must not read it to decide anything.
+
+`make reset` archives the database to tracker/archive/ and starts empty; nothing is
+ever deleted, and the checker reads the archives too.
 
     python -m harness.tracker reset    # archive tracker.db and start empty
 """
@@ -35,6 +41,7 @@ checker; your harness must not read it to decide anything.
 from __future__ import annotations
 
 import random
+import re
 import shutil
 import sqlite3
 import sys
@@ -91,6 +98,22 @@ CREATE TABLE IF NOT EXISTS attempts (
 OUTCOMES = ("written", "replayed", "timeout_after_commit", "timeout_before_commit")
 
 
+DISCUSSION = "## Discussion"
+_ENTRY = re.compile(r"^###\s+(?P<author>[^\s(·]+)(?:\s*\((?P<role>[^)]*)\))?\s*·\s*(?P<date>\S+)\s*$", re.MULTILINE)
+
+
+def parse_discussion(text: str) -> list[dict]:
+    """An issue's discussion: [{author, role, date, body}], oldest first. `role` is what
+    the fixture says in brackets after the name, such as maintainer, or None."""
+    entries = list(_ENTRY.finditer(text))
+    out = []
+    for i, m in enumerate(entries):
+        end = entries[i + 1].start() if i + 1 < len(entries) else len(text)
+        out.append({"author": m["author"], "role": m["role"], "date": m["date"],
+                    "body": text[m.end():end].strip()})
+    return out
+
+
 class IssueNotFound(KeyError):
     pass
 
@@ -121,6 +144,7 @@ class Tracker:
         self.faults = list(faults) if faults is not None else None
         self._rng = random.Random(seed)
         self._timed_out: set[str] = set()   # runs with a write that timed out (READBACK_FAIL)
+        self.on_commit = None                # the runner's: called (run_id, kind) once a write commits
 
     # -- issues -------------------------------------------------------------------
     def _issue_path(self, number: int) -> Path:
@@ -133,7 +157,8 @@ class Tracker:
         text = self._issue_path(int(number)).read_text()
         _, header, body = text.split("---", 2)
         meta = yaml.safe_load(header)
-        return {**meta, "body": body.strip()}
+        body, _, rest = body.partition(DISCUSSION)
+        return {**meta, "body": body.strip(), "discussion": parse_discussion(rest)}
 
     def issue_numbers(self, which: str = "eval") -> list[int]:
         folder = self.issue_dir / "dev" if which == "dev" else self.issue_dir
@@ -187,6 +212,8 @@ class Tracker:
                     outcome = "timeout_after_commit"
                 db.execute("INSERT INTO attempts (run_id, kind, issue, key, outcome, row_id, at) "
                            "VALUES (?, ?, ?, ?, ?, ?, ?)", (run_id, kind, issue, key, outcome, row["id"], stamp))
+        if fault != "before_commit" and self.on_commit is not None:
+            self.on_commit(run_id, kind)    # the write is committed; run.py --die-during-step stops here
         if fault is not None:
             self._timed_out.add(run_id)
             raise TrackerTimeout(TIMEOUT_MESSAGE)
@@ -292,8 +319,6 @@ class Tracker:
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["reset"]:
-        from harness.runner import set_aside_evaluation_runs   # here, not at the top: runner imports this module
-        set_aside_evaluation_runs()
         moved = Tracker().reset()
         print(f"tracker reset; the old database archived to {moved}" if moved else "tracker already empty")
     else:

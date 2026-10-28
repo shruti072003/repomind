@@ -11,6 +11,7 @@ eval:
   4204: {label: bug,      file: src/util/dates.ts}
   4205: {label: question, file: none}
   4206: {label: bug,      file: src/ingest/dedupe.ts}
+  4207: {label: bug,      file: src/export/scheduler.ts}   # closed, then reopened (Assignment 4)
 
 dev:
   4191: {label: docs,     file: README.md}

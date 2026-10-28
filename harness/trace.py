@@ -24,6 +24,20 @@ which the runner writes when the vendor's daily quota stops a run.
 
 Assignment 3 adds `tools` on every model_call line: the names of the tools that
 call's request carried (checks/FORMATS.md, section 11.10). Part D prices them.
+
+Assignment 4 adds two kinds of event, and the resume line (checks/FORMATS.md,
+section 12):
+
+    trace.event("checkpoint", step=..., mode="sync")    # a checkpoint saved: its plan step, its mode
+    trace.event("store_read", issue=..., records=[...]) # a read of the memory store, the IDs returned
+
+On a development issue, 4191 or 4192, every model_call line also carries `request`,
+the call's number in the request record, runs/<run_id>.requests.jsonl, which the
+harness writes (section 12.10): Part F reads what each call was sent from there.
+
+A run killed by run.py --die-after-step or --die-during-step has no run_end line.
+`python run.py --resume <run_id>` reopens its trace and goes on after a resume
+line, so one file holds both halves of the run.
 """
 
 from __future__ import annotations
@@ -33,19 +47,21 @@ import threading
 import time
 from pathlib import Path
 
-from harness.formats import EVENT_FIELDS, PURPOSES, RESERVED_TYPES, TERMINAL_REASONS, result_paths
+from harness.formats import DURABILITY_MODES, EVENT_FIELDS, PURPOSES, RESERVED_TYPES, TERMINAL_REASONS, result_paths
 
 
 class TraceWriter:
-    def __init__(self, path: Path, run_id: str, meta: dict):
+    def __init__(self, path: Path, run_id: str, meta: dict, *, resume: bool = False):
+        """A new trace starts with run_start. With resume=True (run.py --resume), the
+        crashed run's trace is reopened and goes on after a resume line carrying `meta`."""
         self.path = Path(path)
         self.run_id = run_id
         self._t0 = time.monotonic()
         self._lock = threading.Lock()
         self._ended = False
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._fh = self.path.open("w")
-        self._write({"type": "run_start", **meta})
+        self._fh = self.path.open("a" if resume else "w")
+        self._write({"type": "resume" if resume else "run_start", **meta})
 
     def _write(self, record: dict) -> None:
         record = {"run_id": self.run_id, "t": round(time.monotonic() - self._t0, 3), **record}
@@ -73,6 +89,7 @@ class TraceWriter:
             "cost_usd": response.cost_usd,
             "tool_calls": [{"name": c.name, "input": c.input} for c in response.tool_calls],
             "tools": list(getattr(response, "offered", None) or []),
+            "request": getattr(response, "request", None),
             "text": response.text[:2000],
         })
 
@@ -115,6 +132,9 @@ class TraceWriter:
             compaction   threshold, tokens                   older turns replaced by a summary
             question     path, answer                        Part G: "Has this run seen <path>?"
             schema       errors                              a plan that broke agent/plan_schema.json
+        Assignment 4 names two more:
+            checkpoint   step, mode                          a checkpoint saved; mode is sync, async or exit
+            store_read   issue, records                      a read of the memory store, the record IDs it returned
         Other kinds are yours, as long as they are not a line type the harness writes."""
         if not isinstance(kind, str) or not kind.isidentifier():
             raise ValueError(f"event kind must be a plain name such as 'off_plan', not {kind!r}")
@@ -125,7 +145,11 @@ class TraceWriter:
             raise ValueError(f"event fields may not be named {sorted(clash)}")
         missing = [f for f in EVENT_FIELDS.get(kind, ()) if f not in fields]
         if missing:
-            raise ValueError(f"a {kind} event needs {missing} (checks/FORMATS.md, section 10.4)")
+            raise ValueError(f"a {kind} event needs {missing} (checks/FORMATS.md, sections 10.4 and 12.3)")
+        if kind == "checkpoint" and fields["mode"] not in DURABILITY_MODES:
+            raise ValueError(f"a checkpoint's mode is one of {DURABILITY_MODES}, not {fields['mode']!r}")
+        if kind == "store_read" and not isinstance(fields["records"], list):
+            raise ValueError("a store_read event's records is a list of the record IDs the read returned")
         self._write({"type": kind, **fields})
 
     def end(self, terminal_reason: str, detail: str = "") -> None:

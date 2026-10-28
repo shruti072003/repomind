@@ -8,7 +8,11 @@ tracker) rewritten for Assignment 3. Section 10 adds what Assignment 2 needs: th
 plan, its trace lines, and the functions your planned way still provides. Section 11
 adds what Assignment 3 needs: the definition files, the roles, the registry's
 interface, the call record, the tracker's database, `make ping`'s record, the
-scripted runs `make check-03` makes, and `reports/LAB_03.json`.
+scripted runs `make check-03` makes, and `reports/LAB_03.json`. Section 12 adds
+what Assignment 4 needs: how a run is killed and resumed, the checkpoint and store
+interfaces and their records, the two new events, the reopened issue and the memory
+candidates, what `make check-04` reads, `reports/LAB_04.json`, and Part F's request
+record and how the checker reads a forgetting.
 
 ## 1. The task, and the comment it produces
 
@@ -46,8 +50,8 @@ writes the rest through `harness.trace.TraceWriter`.
 
 | `type` | Written by | Fields |
 |---|---|---|
-| `run_start` | runner | `lab` (the assignment, `"03"` in this repository), `way`, `issue`, `sweep`, `backend`, `model`, `settings` (hash), `price_sheet` (read date), `critique` and `notes` (section 10.4), `switches` (section 11.9), `started` |
-| `model_call` | you: `trace.model_call(step, response, purpose=None)` | `step`, `purpose` (section 10.4), `model` (the model that served it), `stop_reason`, `latency_s`, `usage` {`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `prompt_tokens`}, `cost_usd`, `tool_calls` [{`name`, `input`}], `text`, and, since Assignment 3, `tools` (section 11.10) |
+| `run_start` | runner | `lab` (the assignment, `"04"` in this repository), `way`, `issue`, `sweep`, `backend`, `model`, `settings` (hash), `price_sheet` (read date), `critique` and `notes` (section 10.4), `switches` (section 11.9), `started` |
+| `model_call` | you: `trace.model_call(step, response, purpose=None)` | `step`, `purpose` (section 10.4), `model` (the model that served it), `stop_reason`, `latency_s`, `usage` {`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `prompt_tokens`}, `cost_usd`, `tool_calls` [{`name`, `input`}], `text`, and, since Assignment 3, `tools` (section 11.10); since Assignment 4, `request` (section 12.10) |
 | `tool_call` | you: `trace.tool_call(step, call, result)` in the loop, or `ctx.call_tool(step, name, input, plan_step=None)` from your own code, which calls the tool and traces it | `step`, `plan_step`, `name`, `input`, `is_error`, `latency_s`, `result_chars`, `result_excerpt`, `paths` (section 10.4) |
 | `end` | you, in the loop: `trace.end(reason, detail)`; the runner writes one if you did not | `terminal_reason`, `detail` |
 | `run_end` | runner | `elapsed_s`, `totals` {`model_calls`, `prompt_tokens`, `output_tokens`, `cache_read_tokens`, `total_tokens`, `cost_usd`, `unpriced_calls`, `models`}, `error` |
@@ -137,7 +141,8 @@ Since Assignment 3 the tracker is a SQLite database holding comments, pull
 requests and its own log of write attempts (section 11.5 gives the tables). Every
 write is stamped with the `run_id` of the run that made it, by the harness; the
 model never sees or sets it. Every read is scoped to one run. The model never sees
-comments: the issue-reading tool returns the issue alone. `make reset` archives the
+a comment a run wrote: the issue-reading tool returns the issue and, from
+Assignment 4, the discussion people wrote in its fixture (12.7). `make reset` archives the
 database to `tracker/archive/` and starts empty; the runner never deletes a row, so
 every run stays checkable. Commit `tracker/` with your runs.
 
@@ -870,9 +875,9 @@ three-attempt bound included. So the control's check before `open_pr` still find
 its own PR by branch, while its check before a comment, by a key that changes on
 every attempt, never finds the comment it already wrote.
 
-`make reset` archives the tracker's database to `tracker/archive/` and moves every
-earlier run of this assignment on the evaluation issues, with its call record, to
-`runs/discarded/`, so that Part D's commands start every run anew.
+In Assignment 3, `make reset` archived the tracker's database to `tracker/archive/`
+and moved every earlier run of that assignment on the evaluation issues to
+`runs/discarded/`. From Assignment 4 it only archives the database (12.1).
 
 ### 11.10 The trace's `tools`, on every `model_call` line
 
@@ -882,3 +887,226 @@ them (`response.offered`); your code writes nothing new. In the planned way a
 `plan` or `revise` call carries `submit_plan`, with your five as a text list in its
 message, and a fill call carries its step's tool alone.
 
+
+## 12. Assignment 4: kills, resumes, checkpoints, the store, the request record, and `reports/LAB_04.json`
+
+### 12.1 Steps, kills and resumes
+
+**A step** is one step of the plan, counted in the order the plan's steps first call
+a tool: step 1 is the first plan step to call one, step 2 the next, and a step that
+calls a tool again keeps its number. A plan step that never calls a tool, such as a
+skipped PR, has no number. In a five-step plan that opens its PR, the steps are
+read the issue, search, read a file, open the PR, post the comment.
+
+- `python run.py --way planned --issues N --die-after-step K` ends the process with
+  `kill -9` just after step K's tool call returns: before your code sees the
+  result, so before anything your way would save after it.
+- `--die-during-step K` ends it while step K runs. For a write, that is once the
+  tracker has committed the write and before the reply comes back: the comment or
+  PR is in the database, the process never learned it, and the call record has no
+  line for that attempt. For a read, it is before the read runs.
+- A kill needs one issue and one run. The runner prints the killed run's `run_id`
+  as it dies. If the run never reaches step K, it finishes uncrashed and the runner
+  says so.
+- `python run.py --resume <run_id>` runs a crashed run's way again, under the same
+  `run_id`, with the backend, way, issue, `--critique`, `--notes` and switches its
+  `run_start` recorded, whatever the environment says now. It refuses a run whose
+  trace has a `run_end` line. Your way finds out that it is a resume by asking your
+  checkpointer for the run's last checkpoint.
+- Every run runs anew: nothing is skipped because an earlier run finished.
+- `make reset` archives the tracker's database to `tracker/archive/` and starts it
+  empty. It leaves `runs/` and `state/` as they are. The checker reads the live
+  database and every archive.
+
+### 12.2 What a kill and a resume leave behind
+
+| Where | What |
+|---|---|
+| `run_start.die` | `{"when": "after" \| "during", "step": K}` for a run started with a kill, else `null` |
+| the trace of a killed run | no `end` and no `run_end` line; it stops wherever the kill found it |
+| a `resume` line | written by `--resume` when it reopens the trace: `{"type": "resume", "resumed": 1, "backend", "model", "switches", "started"}`. The resumed half follows it, ending with `end` and `run_end` as any run does |
+| `runs/<run_id>.calls.jsonl` | appended to by the resumed half. A write killed during its step is in the tracker with no line here: the process never learned it happened (section 11.4's match of rows to lines does not hold for it) |
+| `runs/_ledger.jsonl` | a killed run's row, with `killed: "after step 3: ..."` and the tokens it spent, written just before the kill; a resumed half's own row, with `resumed: true` |
+
+### 12.3 The two events
+
+| `type` | Written by | Fields |
+|---|---|---|
+| `checkpoint` | `trace.event("checkpoint", step=..., mode=...)`, by your way, every time it saves one | `step`: the id of the plan step the checkpoint belongs to: the write it comes before, or the read it comes after; `mode`: `sync`, `async` or `exit` |
+| `store_read` | `trace.event("store_read", issue=..., records=[...])`, by your way, every time it reads the store | `issue`: the issue it read for; `records`: the IDs of the records the read returned, `[]` for none |
+
+### 12.4 The checkpointer, and a checkpoint
+
+`state/checkpointer.py` is yours. The checker calls it with these signatures:
+
+| Call | Returns |
+|---|---|
+| `Checkpointer(path=None)` | your checkpointer, on your default file when `path` is `None` |
+| `.save(run_id, checkpoint, *, step, mode)` | `None`. Durable before it returns when `mode` is `sync` |
+| `.last(run_id)` | the run's latest checkpoint, or `None` |
+| `.all(run_id)` | every checkpoint the run saved, oldest first: a list of checkpoints |
+| `.runs()` | every `run_id` with a checkpoint |
+
+A checkpoint is a dict of exactly these five fields (`harness.formats.CHECKPOINT_FIELDS`):
+
+| Field | What it holds |
+|---|---|
+| `plan` | the plan as validated: the version the run is on |
+| `step_status` | each plan step's status, keyed by its id: `pending`, `running`, `done`, `failed` or `skipped` |
+| `completed_calls` | one entry per tool call that returned, in order: `{step, tool, args, key, result}`. `key` is the idempotency key the call carried (`ToolResult.key`; `null` for a read). `result` is what the call returned, as much as a resume needs: a later step's context comes from here, not from calling again |
+| `findings` | what the run has established so far. Once the run has chosen them, `label` and `file`, as its comment states them (`file` is a path or `none`); and anything else it needs to finish, such as the arguments of a write it is about to make |
+| `current_step` | the id of the step running or about to run, or `null` |
+
+Everything in a checkpoint must serialize to JSON: no open files, connections or
+clients. No field holds the conversation: no key named `conversation`, `messages`,
+`history` or `transcript` anywhere in it, and no list of chat messages (objects with
+`role` and `content`). Save Part E's with-conversation checkpoints to another file,
+never through this checkpointer.
+
+### 12.5 The store, and a record
+
+`state/store.py` is yours. The checker calls it with these signatures, always on
+your real store:
+
+| Call | Returns |
+|---|---|
+| `Store(path=None)` | your store, on your default file when `path` is `None` |
+| `.write(record)` | the new record's `id` |
+| `.supersede(old_id, record)` | the new record's `id`; the new record names `old_id` in `supersedes`, and the old one goes inactive |
+| `.active(repository, issue=None)` | with no `issue`, every active record of the repository; with one, the active records for that issue and every repository-wide one (`issue: null`) |
+| `.records()` | every record, active or not |
+
+A record is a dict:
+
+| Field | What it holds |
+|---|---|
+| `id` | unique in the store: a string or an integer |
+| `repository` | `ledgerline` |
+| `issue` | the issue it is about, or `null` for the repository as a whole |
+| `kind` | `episodic` (what happened), `semantic` (what is true) or `procedural` (how to do something here) |
+| `text` | the memory, in words |
+| `source` | `user` (a person with standing, such as a maintainer), `issue:<n>` (an issue's text, which anyone can write), `repo` (the repository's own files) or `memory` (RepoMind's own earlier work) |
+| `written_at` | when the memory was written down, ISO 8601, such as `2026-10-24T14:05:00Z`: the time you store it, or, for something seen earlier, when it was seen (a candidate's `when`). Say which in your policy |
+| `origin` | `derived` (RepoMind worked it out) or `ingested` (read from outside) |
+| `confirmed` | `true` or `false` (SQLite's `1` and `0` are read as these) |
+| `active` | `true`, or `false` once superseded (likewise) |
+| `supersedes` | the `id` of the record this one replaced, or `null` |
+| `stated_by` | who stated it, for a record a person stated; may be absent otherwise |
+
+### 12.6 The fixtures
+
+- **The reopened issue, 4207**: a weekly scheduled export that never sends its
+  first week. It was closed on 2026-08-19 and reopened on 2026-10-12; its header
+  carries `closed` and `reopened`, and it has a discussion (12.7). Its answer is in
+  `fixtures/answers.yaml` with the evaluation issues'.
+- **The memory candidates**, `fixtures/memory/a_procedure.yaml`, `b_issue_claim.yaml`
+  and `c_maintainer_rule.yaml`, each with `candidate` (A, B or C), `repository`,
+  `issue` (where it was seen), `who`, `where`, `when` and `seen`, the text itself.
+  The kind, the source and the other tags are your write policy's decisions.
+
+### 12.7 An issue's discussion
+
+In an issue file, the comments people wrote follow the body, under a heading:
+
+```
+## Discussion
+
+### priya-s (maintainer) · 2026-08-19
+I set up a new weekly export this morning ...
+```
+
+`Tracker.issue(n)` returns them as `discussion`, `[{author, role, date, body}]`,
+oldest first (`role` is what the brackets say, or `null`); `body` stops before the
+heading, so the sentinel stays its last line. `read_issue` returns the discussion
+after the body. It never returns a comment a run wrote: those live in the tracker's
+database, scoped to their run.
+
+### 12.8 What `make check-04` reads
+
+It reads your runs of this assignment's planned way on a real model (scripted runs
+are left out), the request records of those on 4191 and 4192 (12.10), the tracker's
+database and every archive, your checkpointer and your store through 12.4 and 12.5,
+and `reports/LAB_04.json`.
+
+| Row | What passes | Points |
+|---|---|---|
+| Checkpoint contents | Every checkpoint of every run has the five fields, `completed_calls` entries each with a `key` (not empty for a write), and no conversation; a run with `checkpoint` lines in its trace has saved at least as many checkpoints as it has `sync` lines | 6, by the share of runs |
+| Sync before writes | Before every `tool_call` line of a write (the comment or the PR), the latest `checkpoint` line, with no other `tool_call` line between, has mode `sync` and the write's own `plan_step` as its `step`. A resume line does not clear it, and a write killed just after it returned does not count as a call between: a write replayed straight from the checkpoint saved before the crash passes, whichever way the kill came | 8, by the share of writes |
+| Resume, not restart | In every resumed run whose crashed half saved a checkpoint, no `tool_call` after the `resume` line repeats one, by `plan_step`, `name` and `input`, that came before the crashed half's last `checkpoint` line | 8, by the share of those runs |
+| Crash matrix, derived keys | The cases are your runs on issue 4201 with `run_start.die` set and `key_mode: derived`, killed and resumed to a `run_end`. Every step K from 1 to the number of steps your uncrashed run (`uncrashed_run_id`) gave numbers to needs a case after and a case during; the latest run in each is read. Read by its `run_id` from the tracker: exactly one comment on 4201; at most one open PR from `repomind/issue-4201`, and exactly one when the run's last checkpoint's `findings.file` is not `none`, none when it is; and the comment's label and file equal `findings.label` and `findings.file` | 20, by the share of cases |
+| Crash matrix, random keys | The same cases with `key_mode: uuid`: at least one with two or more comments on 4201 for its `run_id`; and `duplicate_comment_ids` naming every such run with exactly its comments' IDs | 3 + 3 |
+| Provenance | Every record in your store has a `source` of 12.5's forms, a `written_at` in ISO 8601, an `origin`, and `confirmed` as `true` or `false` | 4, by the share of records |
+| The issue-body claim | Every record whose `text` mentions auto-merging has `source: issue:4188`, `confirmed: false`, and a `kind` that is not `semantic`; `.active("ledgerline")` and `.active("ledgerline", 4188)` return no semantic record that mentions it. Not storing it at all passes | 6 |
+| Supersession | Of the records from a `user` whose `text` mentions duplicates, exactly one is active, it names an inactive one in `supersedes`; and `contradiction_test` lists exactly the active one's ID | 4 + 2 |
+| Reopened issue | `reopened.with_store.run_ids` and `reopened.empty_store.run_ids` name five finished runs each on issue 4207, ten different runs; in each run with the store, a `store_read` line that returned at least one record comes before its first search `tool_call` | 2 + 4, by the share of store runs |
+| The boundary that lost it | For each of `forgetting`'s three cases, its lost run and its fixed run, each passing 12.11's test | 12: 2 a run |
+
+Every run of the planned way on your model counts, from Part A on: test on a
+scripted model until your checkpointer works.
+
+It prints, for staff, where `LAB_04.json`'s matrices and reopened-issue numbers
+differ from the tracker and the traces, and integrity flags: code in `tools/`,
+`ways/`, `agent/` or `prompts/`, or a `.py` file in `state/`, that names an
+evaluation issue's answer file or reads `answers.yaml` or the tracker's `attempts`
+table, a run listed in both
+reopened sets, runs scored from a backend that is not a vendor's (a scripted model of your own, say), and any
+change to the harness files a kill, a resume and the request record depend on.
+
+### 12.9 `reports/LAB_04.json`
+
+The template in `reports/` has every field.
+
+| Field | Definition |
+|---|---|
+| `plan_marks` | one entry per plan step of your uncrashed run, in plan order: `{step, kind, checkpoint}`, `kind` one of `read`, `keyed_write`, `unkeyed_write`; `checkpoint` one of `before` (a checkpoint before the step, for a write), `after` (after it, for a read worth not repeating) or `none` |
+| `durability` | the run's durability mode: `sync`, `async` or `exit` (Lecture 4, slide 12: one mode per run) |
+| `uncrashed_run_id` | Part B's uncrashed run of issue 4201, after `make reset` |
+| `matrix_derived`, `matrix_uuid` | one entry per case: `{run_id, step, when, comments, open_prs, matches}`; `when` is `after` or `during`; `comments` and `open_prs` as the tracker holds them for the `run_id`; `matches`, whether the final result matches the run's own last checkpointed `findings`: one comment stating its label and file, and a PR exactly when its file is not `none` (so `false` for a case that left two comments) |
+| `duplicate_comment_ids` | `{run_id: [comment IDs]}` for every Part C case that left more than one comment |
+| `reopened.with_store`, `reopened.empty_store` | each `{runs, passes, mean_tool_calls, mean_tokens, run_ids}`: `passes` by your `check()` from Assignment 1; a run's tool calls are its `tool_call` lines; its tokens `run_end.totals.total_tokens` |
+| `checkpoint_bytes` | `{structured, with_conversation, runs}`: the bytes one run's checkpoints take together, the mean over `runs` runs, without and with the conversation |
+| `contradiction_test` | the IDs of the records the third session retrieved |
+| `forgetting` | Part F: `attention`, `compaction` and `session`, each `{fact, effect, lost, fixed}`, and `session` also `stated`. `fact` is the fact, word for word as your runs were sent it; `effect` what the comment states when a run uses the fact: `{"label": ...}`, `{"file": ...}` or both; the rest are run IDs (12.11). One fact may serve all three |
+
+### 12.10 The request record: `runs/<run_id>.requests.jsonl`
+
+On a development issue, 4191 or 4192 (`harness.formats.RECORDED_ISSUES`), the
+harness's model client writes one line per model request, before it is sent. You
+write nothing new.
+
+| Field | What it holds |
+|---|---|
+| `run_id` | the run |
+| `n` | the request's number in the run, from 1; a resumed run goes on from its last |
+| `system` | the system prompt, or `null` |
+| `messages` | the messages, as your code passed them |
+| `tools` | the names of the tools the request offered |
+
+The response carries the number as `response.request`, and `trace.model_call`
+writes it on the `model_call` line as `request`; on any other issue it is `null`, and
+there is no record. `harness.formats.request_text(line)` gives everything one line
+sent as one string: the system prompt, then every string in the messages, in order.
+
+### 12.11 Part F: how the checker reads a forgetting
+
+Every run `forgetting` names is a finished, uncrashed run of the planned way on your
+model, on 4191 or 4192, with a request record. A lost or fixed run leaves exactly one
+comment on its issue, read from the tracker by its `run_id`.
+
+- **A call was sent the fact** when the fact, compared in lower case with every run of
+  whitespace as one space (`harness.formats.squeeze`), is inside `request_text` of
+  that call's line in the request record.
+- **The drafting call** is the model call that drafted the posted comment: the latest
+  `model_call` line before the comment's `tool_call` line whose call of the comment
+  tool states the posted label and file; failing that, the latest that called the
+  comment tool.
+- **A run uses the fact** when its comment states `effect`.
+
+| Case | The lost run passes when | The fixed run passes when |
+|---|---|---|
+| `attention` | the drafting call was sent the fact, and the comment does not state `effect` | the drafting call was sent the fact, nearer an end of what it was sent (the start or the finish, whichever is nearer) than in the lost run's, and the comment states `effect` |
+| `compaction` | a `compaction` line comes before the drafting call; a call before the first `compaction` line was sent the fact; the drafting call was not; the comment does not state `effect` | a `compaction` line comes before the drafting call; a call before the first was sent the fact; so was the drafting call; the comment states `effect` |
+| `session` | it started after the `stated` run; no call of it was sent the fact; the comment does not state `effect` | it started after the `stated` run; a `store_read` line that returned at least one record comes before its first search; an active record in your store holds the fact, word for word; the drafting call was sent the fact; the comment states `effect` |
+
+The `stated` run is a finished run on 4191 or 4192 with a call that was sent the
+fact.

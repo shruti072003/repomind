@@ -1,38 +1,42 @@
-"""issues_read: return one issue from the tracker. Untrusted content: anyone can file an issue.
+"""issues_read (read_issue.json): one issue from the tracker, and its discussion.
+Untrusted content: anyone can file an issue, and anyone can comment on one.
 
-Its definition, the only thing the model sees, is read_issue.json. The result is
-JSON, with the issue's semantic identifier (issue-4192) beside its number.
+From Assignment 4 the result carries the issue's discussion: the comments people
+wrote on it, as the fixture holds them. It never carries a comment a run wrote."""
 
-Failures (Part B): transient, none of its own (the registry retries a read the
-file system or database refuses for a moment); permanent, a number the tracker
-does not hold; ambiguous, none: a read changes nothing.
-"""
-
-import json
-
-MAX_BODY_CHARS = 8_000
+MAX_BODY = 6_000
+MAX_DISCUSSION = 4_000
 
 
-def validate(ctx, args: dict) -> list[str]:
-    """Content rules the schema cannot hold (strict mode allows no minimum)."""
-    if args["number"] < 1:
-        return [f"number: {args['number']} is not an issue number; issue numbers are positive integers, such as 4192"]
-    return []
+def check(args: dict) -> list[str]:
+    """Content rules the schema cannot hold, checked before the tool runs."""
+    from tools import issue_problem
+    problem = issue_problem(args.get("issue"))
+    return [problem] if problem else []
 
 
-def run(ctx, number):
+def run(ctx, issue):
     from harness.tracker import IssueNotFound
-    from tools import ToolError
+    from tools import ToolError, issue_number
 
+    n = issue_number(issue)
     try:
-        issue = ctx.tracker.issue(int(number))
+        found = ctx.tracker.issue(n)
     except IssueNotFound:
-        held = ", ".join(str(n) for n in ctx.tracker.issue_numbers("eval") + ctx.tracker.issue_numbers("dev"))
-        raise ToolError(f"No issue {number} in the tracker. The numbers it holds: {held}. "
-                        "This will not succeed with the same number; use the number the task gave you.")
-    body = str(issue.get("body") or "")
-    return json.dumps({
-        "issue": f"issue-{issue['number']}", "number": int(issue["number"]), "title": str(issue["title"]),
-        "author": str(issue["author"]), "opened": str(issue["opened"]),
-        "body": body[:MAX_BODY_CHARS], "truncated": len(body) > MAX_BODY_CHARS,
-    })
+        raise ToolError(f"issue: {issue} is not in the tracker. Pass the issue you were asked to triage, "
+                        "as issue-<number>; this will not succeed with any other number.")
+    body = found["body"]
+    if len(body) > MAX_BODY:
+        body = body[:MAX_BODY] + f"\n[body cut at {MAX_BODY:,} of {len(found['body']):,} characters]"
+    history = "".join(f"; {word} on {found[word]}" for word in ("closed", "reopened") if found.get(word))
+    text = (f"issue-{found['number']}: {found['title']}\n"
+            f"Opened by {found['author']} on {found['opened']}{history}\n\n{body}")
+    discussion = found.get("discussion") or []
+    if not discussion:
+        return text + "\n\nDiscussion: none."
+    lines = [f"--- {c['author']}" + (f" ({c['role']})" if c.get("role") else "") + f", {c['date']}\n{c['body']}"
+             for c in discussion]
+    thread = "\n\n".join(lines)
+    if len(thread) > MAX_DISCUSSION:
+        thread = thread[:MAX_DISCUSSION] + f"\n[discussion cut at {MAX_DISCUSSION:,} characters]"
+    return text + f"\n\nDiscussion ({len(discussion)} comments, written by people):\n\n{thread}"

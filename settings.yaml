@@ -1,11 +1,10 @@
 # RepoMind settings.
 #
-# YOUR MODEL. Use your Assignment 2 model: copy the provider, model, base_url and
-# api_key_env lines from your Assignment 2 repository's settings.yaml, and change
-# nothing else in this file. Any vendor's model with tool calling works, but Part D
-# asks what your rewrite changed, and that is clearest beside your Assignment 2 runs
-# on the same model. Hold it fixed for the whole assignment: both of Part D's arms
-# hold it fixed. The model is named here and in pricing.yaml, nowhere else.
+# YOUR MODEL. Use your Assignment 3 model: copy the provider, model, base_url and
+# api_key_env lines from your Assignment 3 repository's settings.yaml, and change
+# nothing else in this file. Any vendor's model with tool calling works. Hold it
+# fixed for the whole assignment: Part D compares runs made on it. The model is
+# named here and in pricing.yaml, nowhere else.
 #
 #   Claude, through Anthropic's API:
 #     provider: anthropic
@@ -21,8 +20,8 @@
 #
 # Then add your model's price line to pricing.yaml and run `make ping`.
 
-provider: openai-compatible
-model: gpt-4.1-mini
+provider: null
+model: null
 base_url: null
 api_key_env: null
 

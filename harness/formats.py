@@ -40,8 +40,8 @@ PLAN_STATUSES = ("pending", "done", "failed")
 # In a plan, an argument the executor fills in at run time, from earlier results.
 FILL = "$fill"
 
-# The trace lines Assignment 2 names, written with trace.event(kind, **fields), and
-# the fields each must carry. Other kinds of event are yours to add.
+# The trace lines Assignments 2 and 4 name, written with trace.event(kind, **fields),
+# and the fields each must carry. Other kinds of event are yours to add.
 EVENT_FIELDS = {
     "off_plan": ("step", "tool"),                    # a call the executor refused
     "revision": ("checkpoint", "version", "valid"),  # an attempt to revise the plan
@@ -49,10 +49,22 @@ EVENT_FIELDS = {
     "compaction": ("threshold", "tokens"),           # older turns replaced by a summary
     "question": ("path", "answer"),                  # Part G: "Has this run seen <path>?" and the answer
     "schema": ("errors",),                           # a plan that broke agent/plan_schema.json, and how
+    "checkpoint": ("step", "mode"),                  # Assignment 4: a checkpoint saved, its plan step and mode
+    "store_read": ("issue", "records"),              # Assignment 4: a read of the memory store, the IDs it returned
 }
 
-# Line types the harness writes itself; trace.event cannot use them.
-RESERVED_TYPES = ("run_start", "model_call", "tool_call", "end", "run_end", "plan")
+# Assignment 4: a checkpoint's durability mode (slide 12), and the five fields every
+# checkpoint holds (slide 14; checks/FORMATS.md, section 12.4).
+DURABILITY_MODES = ("sync", "async", "exit")
+CHECKPOINT_FIELDS = ("plan", "step_status", "completed_calls", "findings", "current_step")
+
+# Assignment 4, Part F: on these issues, the development issues, the harness keeps a
+# request record, runs/<run_id>.requests.jsonl (checks/FORMATS.md, section 12.10).
+RECORDED_ISSUES = (4191, 4192)
+
+# Line types the harness writes itself; trace.event cannot use them. A resumed run's
+# trace goes on after a resume line (Assignment 4).
+RESERVED_TYPES = ("run_start", "model_call", "tool_call", "end", "run_end", "plan", "resume")
 
 _LABEL_LINE = re.compile(r"^\s*label\s*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
 _FILE_LINE = re.compile(r"^\s*file\s*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
@@ -144,3 +156,27 @@ def format_triage_comment(label: str, file: str | None, note: str = "") -> str:
     """The comment body the assignment expects: two lines, then anything you like."""
     body = f"label: {label}\nfile: {normalize_path(file) or 'none'}"
     return f"{body}\n\n{note.strip()}" if note.strip() else body
+
+
+def request_text(request: dict) -> str:
+    """Everything one line of a request record sent the model, as one string: the
+    system prompt, then every string in the messages (text, tool results, tool
+    inputs), in order, joined by newlines. Part F's checks look for a fact in it."""
+    parts = [str(request.get("system") or "")]
+
+    def walk(node):
+        if isinstance(node, str):
+            parts.append(node)
+        elif isinstance(node, dict):
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+    walk(request.get("messages") or [])
+    return "\n".join(parts)
+
+
+def squeeze(text: str) -> str:
+    """Text as Part F compares it: lower case, every run of whitespace one space."""
+    return " ".join(str(text or "").split()).lower()

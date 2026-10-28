@@ -15,13 +15,23 @@ one user turn built with tool_result(). The backend translates for its API
 
 Assignment 3 adds `offered` to every response: the names of the tools its request
 carried, which the trace's model_call line records as `tools` (Part D prices them).
+
+Assignment 4 adds the request record, for Part F. On a development issue, 4191 or
+4192, the runner gives the client runs/<run_id>.requests.jsonl, and every request
+is written there, numbered from 1, before it is sent: the system prompt, the
+messages and the names of the tools offered. The response carries its number as
+`request`, which the trace's model_call line records, so the checker can read what
+a call was sent (checks/FORMATS.md, section 12.10). A resumed run's record goes on
+from its last number.
 """
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 
 class BudgetExceeded(RuntimeError):
@@ -71,6 +81,7 @@ class ModelResponse:
     latency_s: float
     cost_usd: float | None   # None when the served model is not on the price sheet
     offered: list[str] = field(default_factory=list)   # the names of the tools the request carried
+    request: int | None = None   # its number in runs/<run_id>.requests.jsonl, on a development issue
 
     @property
     def tool_calls(self) -> list[ToolCall]:
@@ -109,12 +120,31 @@ class _Totals:
 
 
 class ModelClient:
-    def __init__(self, backend, prices, *, session_ceiling: int | None = None):
+    def __init__(self, backend, prices, *, session_ceiling: int | None = None,
+                 requests: Path | None = None, run_id: str | None = None):
         self.backend = backend
         self.prices = prices
         self.session_ceiling = session_ceiling
         self._totals = _Totals()
         self._lock = threading.Lock()
+        self.requests = Path(requests) if requests else None   # the request record, or None
+        self.run_id = run_id
+        self._sent = 0
+        if self.requests is not None and self.requests.exists():   # a resume goes on from the last number
+            self._sent = sum(1 for line in self.requests.read_text().splitlines() if line.strip())
+
+    def _record(self, system, messages, tools) -> int | None:
+        """Write one request to the request record before it is sent; its number."""
+        if self.requests is None:
+            return None
+        with self._lock:
+            self._sent += 1
+            line = {"run_id": self.run_id, "n": self._sent, "system": system, "messages": messages,
+                    "tools": [str(t.get("name")) for t in tools or []]}
+            self.requests.parent.mkdir(parents=True, exist_ok=True)
+            with self.requests.open("a") as fh:
+                fh.write(json.dumps(line, default=str) + "\n")
+            return self._sent
 
     # -- the one call -----------------------------------------------------------
     def create(self, *, messages: list[dict], system: str | None = None,
@@ -123,6 +153,7 @@ class ModelClient:
             raise BudgetExceeded(
                 f"harness ceiling reached: {self.total_tokens} >= {self.session_ceiling} tokens this run"
             )
+        number = self._record(system, messages, tools)
         start = time.monotonic()
         content, stop_reason, model, usage = self.backend.create(
             system=system, messages=messages, tools=tools or None
@@ -141,7 +172,7 @@ class ModelClient:
             else:
                 t.cost_usd += cost
         return ModelResponse(content, stop_reason, model, usage, latency, cost,
-                             [str(t.get("name")) for t in tools or []])
+                             [str(t.get("name")) for t in tools or []], number)
 
     # -- running totals for this run ------------------------------------------------
     @property

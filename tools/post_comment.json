@@ -1,36 +1,24 @@
 {
-  "name": "issues_post_comment",
-  "description": "Post one public comment on an issue in Ledgerline's issue tracker. Whoever filed the issue can read it, and a posted comment cannot be taken back, so post a triage exactly once, as the last step, after any pull request. The body's first two lines must be label: <bug | feature | question | docs> and file: <the exact repository path, or none>; anything after them is free text. The body is at most 4,000 characters. Returns JSON {comment, issue, status}: comment is its identifier, such as comment-17; status is posted for a new comment, or already_posted when this same comment was posted before, in which case nothing new was written (a retry is safe: the harness keys every write). An empty body, or one whose first two lines are not label and file, is an error and posts nothing.",
+  "name": "issues_comment",
+  "strict": true,
+  "description": "Post one comment on an issue in Ledgerline's tracker. It is public: the reporter reads it. Call it once per triage, as the run's last write: after reading the file you will name, and after the pull request when there is one. The body's first two lines must be 'label: <bug | feature | question | docs>' and 'file: <path relative to the repository root, or none>'. The result is JSON {comment, issue}, the new comment's identifier; it is never empty when the comment posted. Safe to retry: the harness keys every write, so a repeat of the same comment returns the first one and posts nothing. Bodies are capped at 2,000 characters; a longer body is an error, not cut.",
   "input_schema": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["number", "body"],
     "properties": {
-      "number": {
-        "type": "integer",
-        "description": "The number of the issue to comment on, the one being triaged: 4192 for issue-4192. Commenting on any other issue writes where nobody asked."
+      "issue": {
+        "type": "string",
+        "description": "The issue to comment on, such as issue-4192: the one you read."
       },
       "body": {
         "type": "string",
-        "description": "The comment, at most 4,000 characters. Line 1: label: bug (something that should work does not), feature (new behaviour), question (how something works; nothing changes) or docs (the documentation is wrong or missing). Line 2: file: the one file most responsible, exactly as a search printed it, or none for a question. Then, optionally, one or two sentences of reasoning."
+        "description": "At most 2,000 characters: the label line, the file line, then one or two sentences on why that file. A question's file is none."
       }
-    }
+    },
+    "required": ["issue", "body"]
   },
-  "strict": true,
   "examples": [
-    {"input": {"number": 4190, "body": "label: bug\nfile: src/util/retry.ts\n\nbackoffDelay never caps the delay at maxDelayMs."},
-     "note": "Typical: a bug, the file the run read, one sentence of reasoning."},
-    {"input": {"number": 4189, "body": "label: question\nfile: none\n\nPagination is documented in docs/API.md; nothing needs to change."},
-     "note": "Hard: a question names no file on line 2, even when the reasoning mentions one."}
-  ],
-  "result_schema": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": ["comment", "issue", "status"],
-    "properties": {
-      "comment": {"type": "string"},
-      "issue": {"type": "string"},
-      "status": {"type": "string", "enum": ["posted", "already_posted"]}
-    }
-  }
+    {"input": {"issue": "issue-4192", "body": "label: bug\nfile: src/components/ExportButton.tsx\n\nThe button is never re-enabled when an export fails."}, "note": "the typical call: a bug, with the file the code is wrong in"},
+    {"input": {"issue": "issue-4190", "body": "label: question\nfile: none\n\nThe reporter asks how a setting works; nothing needs to change."}, "note": "a hard case: a question names no file, so the file line says none"}
+  ]
 }

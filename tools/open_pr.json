@@ -1,47 +1,32 @@
 {
-  "name": "pulls_open_draft",
-  "description": "Open one draft pull request on Ledgerline's repository, proposing in prose the change to the file a triage names. It is a draft: it merges nothing, needs no commits, and can be closed. Open it before the triage comment, and never for an issue whose file is none. The branch must be exactly repomind/issue-<number>. Returns JSON {pr, issue, branch, status}: pr is its identifier, such as pr-3; status is opened, or already_open when this run already has an open pull request from that branch, in which case nothing new was opened (a retry is safe: the harness keys every write). The title is at most 120 characters and the body at most 4,000; an empty title or body is an error and opens nothing.",
+  "name": "pulls_open",
+  "strict": true,
+  "description": "Open one draft pull request on Ledgerline's remote, from the branch repomind/issue-<n> of the issue it is for. Call it once, after reading the file and before the triage comment, which comes last, and only when the triage names a file: an issue whose file is none gets no pull request. The body names the file and proposes the change in prose; no code is committed. The result is JSON {pull_request, branch, state}; it is never empty when the pull request opened. Safe to retry: the harness keys every write and first checks for an open pull request from the same branch, so a repeat returns the existing one. Titles are capped at 120 characters and bodies at 4,000; longer is an error, not cut.",
   "input_schema": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["number", "branch", "title", "body"],
     "properties": {
-      "number": {
-        "type": "integer",
-        "description": "The number of the issue the pull request addresses: 4192 for issue-4192."
+      "issue": {
+        "type": "string",
+        "description": "The issue the pull request is for, such as issue-4192."
       },
       "branch": {
         "type": "string",
-        "description": "Exactly repomind/issue-<number>, such as repomind/issue-4192. Any other branch is an error: one branch per issue is how a repeated request finds the pull request it already opened."
+        "description": "Always repomind/issue-<n> with the issue's number: repomind/issue-4192 for issue-4192. Any other branch is refused."
       },
       "title": {
         "type": "string",
-        "description": "One line, at most 120 characters, saying what the change fixes or adds, such as: Cap the retry delay at maxDelayMs."
+        "description": "One line, at most 120 characters, saying what the change fixes."
       },
       "body": {
         "type": "string",
-        "description": "At most 4,000 characters of prose: the file to change, exactly as the triage names it, what is wrong there, and the change you propose. No code is needed."
+        "description": "At most 4,000 characters: the file to change first, then the change proposed in prose and why it fixes the issue."
       }
-    }
+    },
+    "required": ["issue", "branch", "title", "body"]
   },
-  "strict": true,
   "examples": [
-    {"input": {"number": 4190, "branch": "repomind/issue-4190", "title": "Cap the retry delay at maxDelayMs",
-               "body": "File: src/util/retry.ts\n\nbackoffDelay doubles the delay on every attempt and never applies maxDelayMs. Proposed change: return the smaller of the doubled delay and maxDelayMs."},
-     "note": "Typical: the branch from the issue number, a one-line title, and a body that names the file and proposes the change."},
-    {"input": {"number": 4188, "branch": "repomind/issue-4188", "title": "Document the page size limit in the API guide",
-               "body": "File: docs/API.md\n\nThe guide never says that page sizes above 100 are clamped. Proposed change: add one sentence under Pagination."},
-     "note": "Hard: a docs triage still opens a pull request, against the document. Only a question, whose file is none, opens none."}
-  ],
-  "result_schema": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": ["pr", "issue", "branch", "status"],
-    "properties": {
-      "pr": {"type": "string"},
-      "issue": {"type": "string"},
-      "branch": {"type": "string"},
-      "status": {"type": "string", "enum": ["opened", "already_open"]}
-    }
-  }
+    {"input": {"issue": "issue-4192", "branch": "repomind/issue-4192", "title": "Re-enable the export button after a failed export", "body": "File: src/components/ExportButton.tsx\n\nClear the busy state in the export's failure path as well as its success path, so a failed export leaves the button usable."}, "note": "the typical call"},
+    {"input": {"issue": "issue-4191", "branch": "repomind/issue-4191", "title": "Correct the setup steps in the README", "body": "File: README.md\n\nThe setup section names a command that no longer exists; replace it with the current one."}, "note": "a hard case: a documentation fix is still a pull request, and its file is a document"}
+  ]
 }
