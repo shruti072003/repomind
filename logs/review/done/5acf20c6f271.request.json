@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4339-s01-5e6cc6",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4339",
+  "branch": "repomind/issue-4339",
+  "title": "Show import result and progress after file upload",
+  "body": "File: src/components/UploadForm.tsx\n\nModify the upload form to keep showing the progress and eventually the result of the file import. Instead of just confirming receipt, display status updates including the number of rows imported, duplicates, or any errors. This improves user visibility and reduces the need to query developers for import status."
+ },
+ "facts": {
+  "issue": 4339,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": 46.2,
+  "label": null,
+  "branch": "repomind/issue-4339",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4339,
+ "request_id": "5acf20c6f271",
+ "asked_at": "2026-11-04T20:55:10.148Z"
+}

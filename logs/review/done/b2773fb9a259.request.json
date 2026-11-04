@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4335-s01-36e95e",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4335",
+  "branch": "repomind/issue-4335",
+  "title": "Fix French translation of column headings in report table",
+  "body": "File: src/frontend/components/ReportTable.tsx\n\nThe column headings of the transactions table on the report page remain in English when the profile language is set to French. This change proposes to add the necessary translations so that column headings like Date, Amount, Currency, Description, and Category display in French for French users. This aligns the column headings with other report text that is already translated."
+ },
+ "facts": {
+  "issue": 4335,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4335",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4335,
+ "request_id": "b2773fb9a259",
+ "asked_at": "2026-11-04T20:52:56.384Z"
+}

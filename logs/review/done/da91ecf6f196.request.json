@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4303-s01-b78220",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4303",
+  "branch": "repomind/issue-4303",
+  "title": "Explain and consider adjusting row limits on large reports",
+  "body": "File: src/ingest/dedupe.ts\n\nExamine the deduplication logic in src/ingest/dedupe.ts to determine if there are implicit limits causing the 'more than 100000 rows' error on CSV exports. Propose adjusting or documenting the limit if appropriate to support whole-year report exports, or clarify if users should split reports into smaller date ranges."
+ },
+ "facts": {
+  "issue": 4303,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4303",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4303,
+ "request_id": "da91ecf6f196",
+ "asked_at": "2026-11-04T20:28:36.342Z"
+}

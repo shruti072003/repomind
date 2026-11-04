@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4318-s01-282d44",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4318",
+  "branch": "repomind/issue-4318",
+  "title": "Accept application/octet-stream as a valid content type for CSV uploads",
+  "body": "File: src/api/uploads.ts\n\nUpdate the CSV file type validation to accept `application/octet-stream` as a valid MIME type. This change allows uploads of .csv files sent with the default content type used by curl and other clients when the type is not explicitly specified, preventing 415 Unsupported Media Type errors for valid CSV files."
+ },
+ "facts": {
+  "issue": 4318,
+  "issue_opened_by_agent": true,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4318",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4318,
+ "request_id": "263495565e99",
+ "asked_at": "2026-11-04T20:39:25.719Z"
+}

@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4322-s01-181948",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4322",
+  "branch": "repomind/issue-4322",
+  "title": "Add YAML key names to configuration reference",
+  "body": "File: docs/CONFIG.md\n\nThe current configuration reference in docs/CONFIG.md lists environment variable names but does not show the corresponding YAML key names used in the config/app.yaml file. This caused confusion with settings like QUEUE_POLL_INTERVAL_MS which must be set using nested camelCase YAML keys (queue.pollIntervalMs).\n\nThis change proposes to add a column or notes indicating the related YAML key names for each configuration variable, improving clarity and saving time for users configuring via YAML files."
+ },
+ "facts": {
+  "issue": 4322,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4322",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4322,
+ "request_id": "be071f38ee52",
+ "asked_at": "2026-11-04T20:41:53.559Z"
+}

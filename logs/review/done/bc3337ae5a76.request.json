@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4301-s01-010506",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4301",
+  "branch": "repomind/issue-4301",
+  "title": "Fix scheduled exports retrying endlessly after sendEmail failure",
+  "body": "File: src/export/scheduler.ts\n\nThe function runScheduledExport retries report exports endlessly by leaving them due after a failure to send the email (e.g., 'Connection closed unexpectedly'). This change proposes handling failures more gracefully, potentially by marking runs or alerting owners, to prevent repeated identical failures without notification."
+ },
+ "facts": {
+  "issue": 4301,
+  "issue_opened_by_agent": true,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4301",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4301,
+ "request_id": "bc3337ae5a76",
+ "asked_at": "2026-11-04T20:00:13.291Z"
+}

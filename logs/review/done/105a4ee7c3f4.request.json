@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4316-s01-bcf1f6",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4316",
+  "branch": "repomind/issue-4316",
+  "title": "Stop retrying permanent SMTP rejections multiple times",
+  "body": "File: src/relay/smtp_client.ts\n\nPermanent SMTP rejections such as \"550 5.1.1 Recipient address rejected\" and \"552 5.3.4 Message size exceeds fixed maximum\" are currently retried three times, unnecessarily increasing load and harming our sending domain reputation. Change the retry logic to ensure permanent 5xx errors are not retried multiple times, while still allowing temporary 4xx errors to be retried as before."
+ },
+ "facts": {
+  "issue": 4316,
+  "issue_opened_by_agent": true,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4316",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4316,
+ "request_id": "105a4ee7c3f4",
+ "asked_at": "2026-11-04T20:38:24.975Z"
+}

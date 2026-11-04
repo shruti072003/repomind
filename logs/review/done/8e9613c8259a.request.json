@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4306-s01-809287",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4306",
+  "branch": "repomind/issue-4306",
+  "title": "Fix upload retry failure showing only 'Upload failed' without row details",
+  "body": "File: src/i18n/en.json\n\nThe upload retry failure currently only shows a generic 'Upload failed' message without indicating the specific row number when a corrected file is re-uploaded. This pull request proposes changing the error handling to ensure the row number or more specific error details are consistently shown on retries to improve user clarity and troubleshooting. This will prevent confusion when users fix a CSV row, save, and try uploading again without reloading the page or picking a new file."
+ },
+ "facts": {
+  "issue": 4306,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": 42.2,
+  "label": null,
+  "branch": "repomind/issue-4306",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4306,
+ "request_id": "8e9613c8259a",
+ "asked_at": "2026-11-04T20:17:48.297Z"
+}

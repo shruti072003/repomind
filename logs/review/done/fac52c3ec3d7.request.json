@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4306-s01-279e01",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4306",
+  "branch": "repomind/issue-4306",
+  "title": "Fix upload form not clearing previous errors causing repeated 'Upload failed' message",
+  "body": "File: src/i18n/en.json\n\nThe issue is that after a failed upload and a fix to the CSV file, the form does not clear the previous error state properly, resulting in the generic 'Upload failed' message without a row number on subsequent tries. The change proposes to review and enhance how upload errors are reset or cleared so the uploader can correctly report the specific error again or proceed when the file is fixed and re-uploaded without needing a page reload or renaming the file."
+ },
+ "facts": {
+  "issue": 4306,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": 42.1,
+  "label": null,
+  "branch": "repomind/issue-4306",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4306,
+ "request_id": "fac52c3ec3d7",
+ "asked_at": "2026-11-04T20:29:54.431Z"
+}

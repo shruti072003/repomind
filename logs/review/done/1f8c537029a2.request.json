@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4327-s01-b8912a",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4327",
+  "branch": "repomind/issue-4327",
+  "title": "Fix the duplicated report not keeping its schedule",
+  "body": "File: src/api/reports.ts\n\nModify the post-duplicate report creation to document that the schedule is intentionally not copied, to avoid confusion. This clarifies the current behavior where a duplicated report does not keep its schedule but requires manual setting of the schedule afterward, matching the user's observation and expectation."
+ },
+ "facts": {
+  "issue": 4327,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4327",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4327,
+ "request_id": "1f8c537029a2",
+ "asked_at": "2026-11-04T20:47:43.337Z"
+}

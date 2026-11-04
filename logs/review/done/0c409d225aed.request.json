@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4333-s01-390d1f",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4333",
+  "branch": "repomind/issue-4333",
+  "title": "Document missing response fields in GET /uploads/:id API reference",
+  "body": "File: docs/API.md\n\nAdd missing fields `id`, `filename`, `createdAt`, and `finishedAt` to the API documentation for the GET /uploads/:id endpoint. This change ensures the docs correctly reflect the actual response data used by clients, improving API clarity and usability."
+ },
+ "facts": {
+  "issue": 4333,
+  "issue_opened_by_agent": true,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4333",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4333,
+ "request_id": "0c409d225aed",
+ "asked_at": "2026-11-04T20:51:05.900Z"
+}

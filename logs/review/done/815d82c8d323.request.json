@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4301-s01-476b81",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4301",
+  "branch": "repomind/issue-4301",
+  "title": "Fix retry logic for failed scheduled export to prevent immediate repeated failures",
+  "body": "File: src/export/scheduler.ts\n\nPropose to change the handling of failed scheduled export attempts so that the report is not left due indefinitely after a failure. Currently, the failed export leaves the report's next_run_at unchanged, causing immediate retries every 5 minutes which fail repeatedly when the connection is closed unexpectedly while sending a large attachment. This change should schedule the next run to a later time even on failure or handle the state such that the report owner is notified and retry strategy is improved, preventing constant retrying and associated load."
+ },
+ "facts": {
+  "issue": 4301,
+  "issue_opened_by_agent": true,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4301",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4301,
+ "request_id": "815d82c8d323",
+ "asked_at": "2026-11-04T20:24:53.946Z"
+}

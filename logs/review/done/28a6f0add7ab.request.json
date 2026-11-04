@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4329-s01-fdf29a",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4329",
+  "branch": "repomind/issue-4329",
+  "title": "Fix malformed row error on import with multi-line memos",
+  "body": "File: src/i18n/en.json\n\nThis change addresses the issue where the import fails on rows with descriptions containing line breaks. The problem is that multi-line memos inside double quotes cause a 'Malformed row' error because the row is incorrectly parsed as multiple rows. This fix will update the necessary localization message and related handling to properly support valid multi-line CSV rows."
+ },
+ "facts": {
+  "issue": 4329,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": 27.2,
+  "label": null,
+  "branch": "repomind/issue-4329",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4329,
+ "request_id": "28a6f0add7ab",
+ "asked_at": "2026-11-04T20:48:52.737Z"
+}

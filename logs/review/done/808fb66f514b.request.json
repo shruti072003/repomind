@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4313-s01-3aff65",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4313",
+  "branch": "repomind/issue-4313",
+  "title": "Fix stuck import jobs that remain 'running' after process restart",
+  "body": "File: src/ingest/queue.ts\n\nThe issue is that import jobs can stay in the 'running' status indefinitely if the worker processing them crashes or restarts, because there is no recovery or timeout mechanism to mark them as failed or re-queue them. This change proposes adding a mechanism to detect and handle stuck import jobs to prevent count inflation in the queue and job processing blocking."
+ },
+ "facts": {
+  "issue": 4313,
+  "issue_opened_by_agent": true,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4313",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4313,
+ "request_id": "808fb66f514b",
+ "asked_at": "2026-11-04T20:35:54.069Z"
+}

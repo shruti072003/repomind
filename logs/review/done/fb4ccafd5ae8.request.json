@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4310-s01-b15f0a",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4310",
+  "branch": "repomind/issue-4310",
+  "title": "Validate account ownership when creating or updating reports",
+  "body": "File: src/api/reports.ts\n\nAdd validation to ensure that the accountId provided in report creation or update belongs to the current user. This prevents creating or editing reports with account IDs that belong to other users, thereby fixing the security issue where reports could access transactions of other users' accounts."
+ },
+ "facts": {
+  "issue": 4310,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4310",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4310,
+ "request_id": "fb4ccafd5ae8",
+ "asked_at": "2026-11-04T20:33:07.036Z"
+}

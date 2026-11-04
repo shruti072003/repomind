@@ -1,0 +1,25 @@
+{
+ "run_id": "planned-4339-s01-5e6cc6",
+ "action": "post_comment",
+ "action_class": "post_comment/human_active",
+ "args": {
+  "issue": "issue-4339",
+  "body": "label: $fill\nfile: $fill\n\nTriage for issue-4339.\n\nThis comment was written by RepoMind, an automated AI agent, not a person. To reach a person, reply on this issue: the Ledgerline maintainer on support rotation reviews issues every weekday."
+ },
+ "facts": {
+  "issue": 4339,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": 47.5,
+  "label": null,
+  "branch": null,
+  "branch_protected": null,
+  "base": null,
+  "target_created_by_agent": false,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4339,
+ "request_id": "c7df1bb5d4c3",
+ "asked_at": "2026-11-04T20:56:30.964Z"
+}

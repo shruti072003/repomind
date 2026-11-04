@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4304-s01-63e35a",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4304",
+  "branch": "repomind/issue-4304",
+  "title": "Fix hourly purge loop on failed uploads to continue after errors",
+  "body": "File: src/ingest/worker.ts\n\nChange the purgeExpiredFailedUploads function usage in startWorker to handle errors per upload, so that one failure does not stop the rest of the expired failed uploads being purged. This prevents the purge from stopping at a single AccessDenied error and allows cleaning all expired failed uploads as intended."
+ },
+ "facts": {
+  "issue": 4304,
+  "issue_opened_by_agent": true,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4304",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4304,
+ "request_id": "2909e3630b63",
+ "asked_at": "2026-11-04T20:12:40.961Z"
+}

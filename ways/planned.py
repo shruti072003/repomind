@@ -474,7 +474,9 @@ class Executor:
             return None
 
     def filled(self, step: dict, args: dict) -> dict | None:
-        to_fill = [k for k, v in args.items() if str(v).startswith(FILL)]   # "$fill", or "$fill: a note"
+        # "$fill", "$fill: a note", or a template with "$fill" inside it ("label: $fill\nfile: $fill"):
+        # a value with "$fill" anywhere in it is not filled yet (Assignment 5: a template was posted as written)
+        to_fill = [k for k, v in args.items() if FILL in str(v)]
         if not to_fill:
             return args
         filled = self.fill(step, args, to_fill)
@@ -492,7 +494,7 @@ class Executor:
         schema = next((t for t in self.ctx.tools.schemas if t["name"] == step["tool"]), None)
         if schema is None:
             return None
-        fixed = {k: v for k, v in args.items() if not str(v).startswith(FILL)}
+        fixed = {k: v for k, v in args.items() if FILL not in str(v)}
         props = (schema.get("input_schema") or {}).get("properties") or {}
         nullable = {k for k, s in props.items() if isinstance(s, dict) and allows_null(s)}
         for _ in range(MAX_FILL_TRIES):
@@ -505,7 +507,7 @@ class Executor:
                     self.refuse(step, call)       # the boundary: never run, always traced
                     continue
                 filled = {**{k: v for k, v in call.input.items() if k in props}, **fixed}   # the plan's values win
-                if any(k not in filled or filled[k] == "" or str(filled[k]).startswith(FILL)
+                if any(k not in filled or filled[k] == "" or FILL in str(filled[k])
                        or (filled[k] is None and k not in nullable)
                        for k in keys):
                     continue

@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4315-s01-3a9bba",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4315",
+  "branch": "repomind/issue-4315",
+  "title": "Fix date presets setting tomorrow's date in the evening in DateRangePicker.tsx",
+  "body": "File: src/components/DateRangePicker.tsx\n\nThe issue is that the date presets (like 'Last 30 days' and 'This month') are picking tomorrow's date when clicked in the evening because the current implementation uses the system local time without considering the time of day and potential timezone differences, leading to date increments after 7 pm.\n\nI propose to fix the logic by ensuring the date presets use a consistent UTC-based date or properly floor the date to the start of the day in the correct timezone, preventing them from rolling over to the next day in the evening. This will correct the 'To' date so that it does not mistakenly become tomorrow's date and the 'From' date moves forward accordingly."
+ },
+ "facts": {
+  "issue": 4315,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": 33.1,
+  "label": null,
+  "branch": "repomind/issue-4315",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4315,
+ "request_id": "1a4e4c7bd525",
+ "asked_at": "2026-11-04T20:37:22.114Z"
+}

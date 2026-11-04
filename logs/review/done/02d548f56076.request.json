@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4338-s01-1f491c",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4338",
+  "branch": "repomind/issue-4338",
+  "title": "Add missing folders in the README project layout table",
+  "body": "File: README.md\n\nAdd entries for the four missing folders in the 'Project layout' table: src/storage/, src/util/, config/, and test/. This update ensures the project layout documentation is complete and accurate, reflecting all important folders currently in the repository."
+ },
+ "facts": {
+  "issue": 4338,
+  "issue_opened_by_agent": true,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4338",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4338,
+ "request_id": "02d548f56076",
+ "asked_at": "2026-11-04T20:53:59.105Z"
+}

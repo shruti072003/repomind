@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4305-s01-ea9e85",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4305",
+  "branch": "repomind/issue-4305",
+  "title": "Allow updating email address in user profile",
+  "body": "File: docs/API.md\n\nPropose to extend the PATCH /users/me endpoint to accept an 'email' field for changing the email address associated with the user's account. This change enables users to update their login email, which currently fails validation. To maintain security, send a confirmation link to the new email address to verify ownership before finalizing the change. This will avoid the need to recreate accounts when moving to a new email domain."
+ },
+ "facts": {
+  "issue": 4305,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4305",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4305,
+ "request_id": "38ec20f5d37b",
+ "asked_at": "2026-11-04T20:29:30.397Z"
+}

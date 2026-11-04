@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4336-s01-8abfe3",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4336",
+  "branch": "repomind/issue-4336",
+  "title": "Fix double hyphen in export filenames before the date",
+  "body": "File: src/exportUtils.ts\n\nThe export filenames for reports with long names have a double hyphen before the date because the report name is cut to 60 characters, and when this cut falls just after a space or comma, a trailing hyphen remains before the date is appended. This change proposes to fix this filename construction to avoid the double hyphen and ensure a cleaner filename for scheduled export attachments."
+ },
+ "facts": {
+  "issue": 4336,
+  "issue_opened_by_agent": true,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4336",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4336,
+ "request_id": "bec5b2f19419",
+ "asked_at": "2026-11-04T20:53:20.526Z"
+}

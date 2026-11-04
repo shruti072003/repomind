@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4332-s01-58a79a",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4332",
+  "branch": "repomind/issue-4332",
+  "title": "Update help centre article on bank statement formats to reflect new import screen",
+  "body": "File: docs/help/preparing_your_bank_statement.md\n\nThe help centre article 'Preparing your bank statement' needs updating to replace screenshots and instructions about the old import screen with current information. This change will help new colleagues find the right upload form and avoid confusion by following the updated guidance."
+ },
+ "facts": {
+  "issue": 4332,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4332",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4332,
+ "request_id": "7f363f21811b",
+ "asked_at": "2026-11-04T20:50:41.722Z"
+}

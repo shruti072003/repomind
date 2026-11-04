@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4308-s01-5bdd31",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4308",
+  "branch": "repomind/issue-4308",
+  "title": "Clarify in API reference that totals amounts are in minor units and outflow is negative",
+  "body": "File: docs/API_REFERENCE.md\n\nThe API reference for the totals endpoint currently states only \"Count, inflow and outflow per currency\" but does not clarify the units of these amounts. This change proposes to update the docs/API_REFERENCE.md file to explicitly mention that amounts are expressed in minor units (e.g., cents), consistent with the architecture documentation, and that outflow values are negative. This clarification will help users understand the returned data correctly, especially given the observed discrepancy where an inflow value of 452050 represents EUR 4,520.50."
+ },
+ "facts": {
+  "issue": 4308,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4308",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4308,
+ "request_id": "3ebf079635d1",
+ "asked_at": "2026-11-04T20:31:56.865Z"
+}

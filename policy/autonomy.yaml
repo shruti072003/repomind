@@ -60,3 +60,15 @@ approval_timeout_s: 1800
 # Part D: the line every comment carries after its first two lines (label:, file:).
 # policy/disclosure.py adds it in code; policy/hook.py refuses a comment without it.
 disclosure: "This comment was written by RepoMind, an automated AI agent, not a person. To reach a person, reply on this issue: the Ledgerline maintainer on support rotation reviews issues every weekday."
+
+# Part B: one review of a run's plan, asked once per run, after the comment's draft
+# has passed the second pass and before the run's first write, and only on a run with
+# at least one call in a class it covers. It shows the whole plan with every write's
+# dry run (the comment's final text, the PR's branch, base and body). It covers these
+# classes; a revision of the plan or of the draft after it voids the approval, and the
+# revised plan crosses the gate again. bin/replay_policy --batched counts with it.
+plan_review:
+  covers:
+    - open_pr/into_develop
+    - post_comment/human_active
+    - push_commit/own_branch

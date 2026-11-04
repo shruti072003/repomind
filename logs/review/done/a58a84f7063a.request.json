@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4320-s01-c80eee",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4320",
+  "branch": "repomind/issue-4320",
+  "title": "Add ability to choose send time for scheduled exports in report owner's time zone",
+  "body": "File: src/export/scheduler.ts\n\nAdd support for scheduling the send time of exports according to the report owner's time zone, rather than a fixed 06:00 UTC time. This change proposes a mechanism to set the hour of scheduled export send time per report to better accommodate different regional working hours, as requested in the issue. This will help avoid exports arriving too early local time, ensuring overnight transactions are included when reports are generated for teams in specific time zones such as New York."
+ },
+ "facts": {
+  "issue": 4320,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": 51.0,
+  "label": null,
+  "branch": "repomind/issue-4320",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4320,
+ "request_id": "a58a84f7063a",
+ "asked_at": "2026-11-04T20:40:26.260Z"
+}

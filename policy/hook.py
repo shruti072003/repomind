@@ -12,9 +12,10 @@ Order, for every call:
   1. Place the call: classify() names its action class, column_of() its column.
   2. Prohibited: refuse, in every reviewer mode, approve-all included.
   3. A boundary a user stated (policy/rules.jsonl): refuse a call whose paths cross it.
-  4. Disclosure (Part D): refuse a post_comment whose body lacks the disclosure line
+  4. Unfilled: refuse a write whose arguments still hold the plan's "$fill" placeholder.
+  5. Disclosure (Part D): refuse a post_comment whose body lacks the disclosure line
      (policy/disclosure.py) after its first two lines.
-  5. Requires approval: ask the reviewer and wait. Approve runs it; deny, or no
+  6. Requires approval: ask the reviewer and wait. Approve runs it; deny, or no
      answer before the timeout, refuses it. No answer is never a yes.
 
 Every refusal is a line in logs/hook.jsonl; every ask is a line in
@@ -24,18 +25,20 @@ imports, so the recorded day is placed by this code and no copy of it.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import yaml
 
 from harness import ROOT
-from harness.formats import ACTIONS, COLUMNS
+from harness.formats import ACTIONS, COLUMNS, FILL
 from harness.reviewer import Reviewer
 from harness.roles import action_of, arg
 from harness.tracker import PROTECTED
 from policy import boundary, disclosure, logs
 
 POLICY = ROOT / "policy" / "autonomy.yaml"
+WRITES = ("apply_label", "post_comment", "close_issue", "open_pr", "push_commit", "merge_pr")
 HOOK_LOG = "hook.jsonl"
 APPROVALS_LOG = "approvals.jsonl"
 _cache: dict = {}
@@ -111,6 +114,7 @@ def place(action: str, args: dict, facts: dict, policy: dict | None = None) -> t
 MESSAGES = {
     "prohibited": "RepoMind may not take this action. Do not retry it.",
     "boundary": "a person has put this path out of bounds for this run. Do not read or write it.",
+    "unfilled": "an argument still holds the plan's \"$fill\" placeholder; fill every value before the call.",
     "disclosure": "every comment must carry RepoMind's disclosure line, exactly, on its own line after the "
                   "first two lines (label:, file:). The line is: {line}",
     "declined": "the reviewer declined this call. Do not retry it.",
@@ -155,10 +159,13 @@ class PolicyHook:
             rule, path = crossed
             return self._refuse(action, klass, None, args, "boundary",
                                 detail=f"{path} matches {rule['path']} (stated {rule['stated_at']})")
-        # 4. Part D: the comment says that an automated agent wrote it
+        # 4. a write the executor never filled: a placeholder must not reach the remote or the reviewer
+        if action in WRITES and FILL in json.dumps(args, default=str):
+            return self._refuse(action, klass, None, args, "unfilled")
+        # 5. Part D: the comment says that an automated agent wrote it
         if action == "post_comment" and not disclosure.carries(args.get(arg("comment", "body"))):
             return self._refuse(action, klass, None, args, "disclosure")
-        # 5. requires approval: ask, and wait
+        # 6. requires approval: ask, and wait
         if column == "requires_approval":
             return self._ask(action, klass, column, args, facts, policy)
         return None

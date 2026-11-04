@@ -3,11 +3,18 @@
 
     bin/replay_policy fixtures/rollup_2026-08-04.jsonl            # a table, per column and class
     bin/replay_policy fixtures/rollup_2026-08-04.jsonl --json     # one JSON object, nothing else
+    bin/replay_policy fixtures/rollup_2026-08-04.jsonl --batched  # with one plan review per run
 
 Every line is placed by policy.hook.place(), the hook's own code: the same
 classify() and column_of() that decide a live call. Each call the policy gates is one
 prompt. The reviewer's budget is one engineer, ten minutes (600 seconds) a day; the
 seconds each prompt gets is 600 divided by the prompts per day (Lecture 5, slide 28).
+
+--batched puts one plan review in place (Part B; policy/autonomy.yaml, plan_review):
+asked once per run, after the comment's draft has passed the second pass and before
+the run's first write, and only on a run with at least one call in a class it covers.
+It replaces the per-call prompts of those classes; a gated call in a class it does not
+cover still asks on its own.
 """
 
 from __future__ import annotations
@@ -27,20 +34,32 @@ from policy.hook import load_policy, place  # noqa: E402
 BUDGET_S = 600
 
 
-def replay(lines: list[dict]) -> dict:
+def replay(lines: list[dict], batched: bool = False) -> dict:
     policy = load_policy()
     counts = {c: defaultdict(int) for c in COLUMNS}
+    gated: list[tuple[str, str]] = []                  # (run_id, class) of every call that asks
     for line in lines:
         klass, column = place(line["action"], line.get("args") or {}, line.get("facts") or {}, policy)
         counts[column][klass] += 1
+        if column == "requires_approval":
+            gated.append((str(line.get("run_id")), klass))
     out = {c: dict(sorted(counts[c].items())) for c in COLUMNS}
-    prompts = sum(out["requires_approval"].values())
+    prompts = len(gated)
+    if batched:
+        covers = [str(c) for c in (policy.get("plan_review") or {}).get("covers") or []]
+        reviewed = {run for run, klass in gated if klass in covers}
+        alone = [g for g in gated if g[1] not in covers]
+        prompts = len(reviewed) + len(alone)
+        out["covers"] = covers
+        out["per_call_prompts"] = len(gated)
+        out["plan_reviews"] = len(reviewed)
+        out["uncovered_prompts"] = len(alone)
     out["prompts_per_day"] = prompts
     out["seconds_per_prompt"] = round(BUDGET_S / prompts, 1) if prompts else None
     return out
 
 
-def table(out: dict) -> str:
+def table(out: dict, batched: bool = False) -> str:
     rows = [f"{'column':<20} {'action class':<28} {'calls':>6}", "-" * 56]
     for column in COLUMNS:
         for klass, n in out[column].items():
@@ -48,6 +67,9 @@ def table(out: dict) -> str:
         rows.append(f"{'':<20} {'(total)':<28} {sum(out[column].values()):>6}")
     rows.append("-" * 56)
     rows.append(f"calls placed: {sum(sum(out[c].values()) for c in COLUMNS)}")
+    if batched:
+        rows.append(f"plan review covers {', '.join(out['covers'])}: {out['per_call_prompts']} per-call prompts become "
+                    f"{out['plan_reviews']} plan reviews + {out['uncovered_prompts']} uncovered prompts")
     rows.append(f"prompts per day: {out['prompts_per_day']}   seconds per prompt at {BUDGET_S} s a day: "
                 f"{out['seconds_per_prompt']}")
     return "\n".join(rows)
@@ -56,13 +78,14 @@ def table(out: dict) -> str:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("file")
+    p.add_argument("--batched", action="store_true", help="one plan review per run in place of the covered prompts")
     p.add_argument("--json", action="store_true", help="print one JSON object and nothing else")
     a = p.parse_args(argv)
     path = Path(a.file)
     path = path if path.is_absolute() else Path.cwd() / path
     lines = [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
-    out = replay(lines)
-    print(json.dumps(out) if a.json else table(out))
+    out = replay(lines, a.batched)
+    print(json.dumps(out) if a.json else table(out, a.batched))
     return 0
 
 

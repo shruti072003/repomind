@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4304-s01-309f4c",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4304",
+  "branch": "repomind/issue-4304",
+  "title": "Fix deletion of failed uploads in purgeExpiredFailedUploads",
+  "body": "File: src/ingest/worker.ts\n\nThe purgeExpiredFailedUploads function deletes failed uploads from storage if they are older than the retention period. However, it has been failing with AccessDenied errors on certain object keys and stops processing further expired uploads on encountering such errors.\n\nThis change proposes adding error handling when removing expired uploads and marking them purged, so the function continues attempting to delete all expired failed uploads instead of stopping prematurely on the first failure. This ensures that all expired failed uploads are purged as intended by the architecture notes, fixing the issue where none have been deleted since 19 October."
+ },
+ "facts": {
+  "issue": 4304,
+  "issue_opened_by_agent": true,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4304",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4304,
+ "request_id": "320a98e3ded3",
+ "asked_at": "2026-11-04T20:29:08.839Z"
+}

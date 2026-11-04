@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4312-s01-ac0769",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4312",
+  "branch": "repomind/issue-4312",
+  "title": "Correct the architecture overview for timers",
+  "body": "File: docs/ARCHITECTURE.md\n\nThe summary at the top of the architecture overview states the process runs two timers: scheduled exports and the weekly rollup email. However, the import worker also starts an hourly purge of failed uploads, which is not mentioned in this summary. This pull request updates the summary to accurately reflect that three timers run in the process, correcting the documentation to match the actual code behavior."
+ },
+ "facts": {
+  "issue": 4312,
+  "issue_opened_by_agent": true,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4312",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4312,
+ "request_id": "cd26a873ff1a",
+ "asked_at": "2026-11-04T20:35:22.684Z"
+}

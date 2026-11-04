@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4328-s01-a7c753",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4328",
+  "branch": "repomind/issue-4328",
+  "title": "Fix shutdown timeout that causes exit code 1 on deploy",
+  "body": "File: src/index.ts\n\nAdjust the shutdown process to better handle the HTTP server closing when the load balancer keeps idle keep-alive connections open. This change aims to resolve the shutdown timeout error that results in an exit code 1 during deploys, ensuring a cleaner shutdown sequence without premature forced exit."
+ },
+ "facts": {
+  "issue": 4328,
+  "issue_opened_by_agent": true,
+  "minutes_since_human_comment": null,
+  "label": null,
+  "branch": "repomind/issue-4328",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4328,
+ "request_id": "2e7a832cd5d7",
+ "asked_at": "2026-11-04T20:48:22.402Z"
+}

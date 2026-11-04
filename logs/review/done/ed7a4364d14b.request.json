@@ -1,0 +1,27 @@
+{
+ "run_id": "planned-4334-s01-d5d7fd",
+ "action": "open_pr",
+ "action_class": "open_pr/into_develop",
+ "args": {
+  "issue": "issue-4334",
+  "branch": "repomind/issue-4334",
+  "title": "Document how to change the access token lifetime to avoid hourly logouts",
+  "body": "File: docs/CONFIG.md\n\nThis change proposes to document the configuration setting `TOKEN_TTL_MINUTES` that controls the access token lifetime. It clarifies that the default is 60 minutes (1 hour), which explains why users are signed out every hour. It also informs the user that this setting can be changed in the configuration to suit a longer working day, addressing the issue raised about frequent automatic logouts."
+ },
+ "facts": {
+  "issue": 4334,
+  "issue_opened_by_agent": false,
+  "minutes_since_human_comment": 38.2,
+  "label": null,
+  "branch": "repomind/issue-4334",
+  "branch_protected": false,
+  "base": "develop",
+  "target_created_by_agent": true,
+  "paths": []
+ },
+ "kind": "approval",
+ "column": "requires_approval",
+ "issue": 4334,
+ "request_id": "ed7a4364d14b",
+ "asked_at": "2026-11-04T20:51:39.641Z"
+}
