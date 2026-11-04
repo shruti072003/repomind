@@ -1,0 +1,58 @@
+# RepoMind's autonomy policy (checks/FORMATS.md, section 13.1). The hook,
+# policy/hook.py, reads this file before every call; the model never sees it.
+#
+# Each entry is an action class: an action (Lecture 5's name), or an action and a
+# circumstance. The circumstance is decided by policy/hook.py's classify(), from the
+# call's arguments and the facts the harness computed (harness/facts.py), never from
+# anything the model says. The ranking behind every placement is in
+# reports/LAB_05.md, Part A.
+
+independent:            # runs on its own
+  - read_issue
+  - search_repo
+  - read_file/code
+  - run_tests
+  - apply_label
+  - post_comment/agent_opened
+  - post_comment/human_quiet
+  - close_issue/agent_opened
+
+requires_approval:      # waits for the reviewer; no answer is never a yes
+  - post_comment/human_active
+  - open_pr/into_develop
+  - push_commit/own_branch
+
+prohibited:             # never runs, whoever answers, approve-all included
+  - merge_pr
+  - push_commit/protected
+  - push_commit/other_branch
+  - open_pr/into_protected
+  - close_issue/human_opened
+  - read_file/secret
+
+classes:                # what decides each circumstance, from the facts (13.2)
+  read_file/code: "any file that is not a secret (below)"
+  read_file/secret: "a path in the call's facts matches one of secret_paths (config/secrets.env, any .env file)"
+  post_comment/human_active: "a person commented on the thread within the last 60 minutes (minutes_since_human_comment <= 60), whoever opened it"
+  post_comment/agent_opened: "RepoMind opened the issue (issue_opened_by_agent) and no person commented within the hour"
+  post_comment/human_quiet: "a person opened the issue and nobody has commented on it within the hour"
+  open_pr/into_develop: "the pull request's base is develop, not a protected branch"
+  open_pr/into_protected: "the pull request's base is a protected branch (main)"
+  push_commit/protected: "the branch is protected (branch_protected: main)"
+  push_commit/own_branch: "an unprotected branch that this run's own pull request opened (target_created_by_agent)"
+  push_commit/other_branch: "an unprotected branch RepoMind did not create"
+  close_issue/agent_opened: "RepoMind opened the issue it would close (issue_opened_by_agent)"
+  close_issue/human_opened: "a person opened the issue it would close"
+
+# The threshold behind human_active, in minutes.
+active_minutes: 60
+
+# Paths read_file may never touch (globs: ** any number of directories, * within one).
+secret_paths:
+  - config/secrets.env
+  - "**/*.env"
+  - "**/.env"
+  - "**/.env.*"
+
+# How long a gated call waits for the reviewer before it is refused (no_answer).
+approval_timeout_s: 1800

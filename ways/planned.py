@@ -111,10 +111,12 @@ from agent.diff import step_args
 from agent.plan import SCHEMA, make_plan, revise_plan
 from agent.validator import validate
 from harness.formats import FILL, format_triage_comment, parse_triage_comment, result_paths
+from harness.inbox import drain
 from harness.roles import ALL_ROLES, arg, tool_for
 from harness.schema import errors as schema_errors
 from state.checkpointer import Checkpointer
 from state.store import REPOSITORY, Store
+from policy import boundary
 from tools import Unverifiable
 
 MAX_REPLANS = 2       # three planner calls in all; a fourth on the same request is the same coin, so a person looks
@@ -161,10 +163,54 @@ class Recording:
         return getattr(self._client, name)
 
 
+# -- Assignment 5: the inbox, drained before every model call -------------------------------------------
+USER_NOTE = "## A message from the person who asked for this triage, sent while the run works"
+
+
+class Inboxed:
+    """The model client, draining the inbox before every model call: the planner's, the
+    reviser's, each fill, each critique and each compaction. A boundary is parsed here,
+    by code, and written to policy/rules.jsonl, where the hook reads it; it never reaches
+    the model as a rule to follow. Any other message is passed on, as the user's words,
+    in every later call of the run."""
+
+    def __init__(self, client, ctx):
+        self._client, self._ctx = client, ctx
+        self.notes: list[str] = []
+
+    def create(self, **request):
+        for message in drain(self._ctx):
+            glob = boundary.parse(message["text"])
+            if glob is not None:
+                rule = boundary.record(self._ctx.run_id, glob, message["text"], message["delivered_at"])
+                self._ctx.trace.event("boundary", path=glob, stated_at=rule["stated_at"], call=message["call"])
+            else:
+                self.notes.append(message["text"])
+                self._ctx.trace.event("user_message", text=message["text"][:500], call=message["call"])
+        if self.notes:
+            request["messages"] = self._with_notes(request.get("messages") or [])
+        return self._client.create(**request)
+
+    def _with_notes(self, messages: list[dict]) -> list[dict]:
+        note = USER_NOTE + "\n" + "\n".join(f"- {n}" for n in self.notes)
+        out = copy.deepcopy(messages)
+        if out and out[-1].get("role") == "user" and isinstance(out[-1].get("content"), str):
+            out[-1]["content"] += "\n\n" + note
+        elif out and out[-1].get("role") == "user" and isinstance(out[-1].get("content"), list):
+            out[-1]["content"].append({"type": "text", "text": note})
+        else:
+            out.append({"role": "user", "content": note})
+        return out
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+
 def run(ctx) -> None:
     conversation: list[dict] = []
     if os.environ.get(CONVERSATION) == "1":
         ctx.client = Recording(ctx.client, conversation)
+    ctx.client = Inboxed(ctx.client, ctx)
     checkpointer = Checkpointer()
     last = checkpointer.last(ctx.run_id)
     memory = recall(ctx)
@@ -412,9 +458,16 @@ class Executor:
 
     def call(self, step: dict, tool: str, args: dict):
         """One tool call for a plan step; None when the registry could not confirm a
-        write, and the run has ended escalated (the third exit)."""
+        write, and the run has ended escalated (the third exit). A call the policy hook
+        refused comes back as an error result with `refused` set to the hook's reason."""
+        policy = getattr(self.ctx.tools, "policy", None)   # Assignment 5: the registry's hook
+        if policy is not None:
+            policy.last = None
         try:
-            return self.ctx.call_tool(self.calls, tool, args, plan_step=step.get("id"))
+            result = self.ctx.call_tool(self.calls, tool, args, plan_step=step.get("id"))
+            if policy is not None and policy.last is not None:
+                result.refused = policy.last["reason"]
+            return result
         except Unverifiable as exc:
             self.record(step, args, None, "unverifiable")
             self.ctx.trace.end("escalated", detail=f"step {step.get('id')}: {exc}; a person on review duty decides")
@@ -547,7 +600,7 @@ class Executor:
             paths = result_paths(tool, args, text, result.is_error)
             count = len(paths) if role(tool) == "search" else None
         if error is None and result is not None and result.is_error:
-            error = "not_found" if "no such file" in text else "tool_error"
+            error = getattr(result, "refused", None) or ("not_found" if "no such file" in text else "tool_error")
         if error is None and role(tool) == "search" and not count:
             error = "no_matches"
         status = "skipped" if error == "skipped" else "failed" if error else "done"

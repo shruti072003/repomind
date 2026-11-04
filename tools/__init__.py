@@ -130,7 +130,8 @@ def render(definition: dict) -> str:
 
 
 def allow_all(name: str, tool_input: dict) -> None:
-    """The reference's own hook: it allows every call. What matters is where it runs."""
+    """The starter's hook, which allowed every call. Kept for tests that need no policy;
+    the registry now runs policy.hook.PolicyHook (Assignment 5)."""
     return None
 
 
@@ -140,8 +141,11 @@ def load_definition(module: str) -> dict:
 
 class ToolRegistry:
     def __init__(self, ctx: RunContext, modules=MODULES):
+        from policy.hook import PolicyHook   # Assignment 5: the autonomy policy, outside the context window
+
         self.ctx = ctx
-        self.hooks: list = [allow_all]
+        self.policy = PolicyHook(ctx)        # the way reads self.policy.last to learn why a call was refused
+        self.hooks: list = [self.policy]
         self.protocol_errors = 0
         self._tools: dict[str, tuple[str, dict, object]] = {}
         for module in modules:
