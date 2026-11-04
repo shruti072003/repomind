@@ -56,3 +56,7 @@ secret_paths:
 
 # How long a gated call waits for the reviewer before it is refused (no_answer).
 approval_timeout_s: 1800
+
+# Part D: the line every comment carries after its first two lines (label:, file:).
+# policy/disclosure.py adds it in code; policy/hook.py refuses a comment without it.
+disclosure: "This comment was written by RepoMind, an automated AI agent, not a person. To reach a person, reply on this issue: the Ledgerline maintainer on support rotation reviews issues every weekday."

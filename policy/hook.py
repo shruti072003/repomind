@@ -12,7 +12,9 @@ Order, for every call:
   1. Place the call: classify() names its action class, column_of() its column.
   2. Prohibited: refuse, in every reviewer mode, approve-all included.
   3. A boundary a user stated (policy/rules.jsonl): refuse a call whose paths cross it.
-  4. Requires approval: ask the reviewer and wait. Approve runs it; deny, or no
+  4. Disclosure (Part D): refuse a post_comment whose body lacks the disclosure line
+     (policy/disclosure.py) after its first two lines.
+  5. Requires approval: ask the reviewer and wait. Approve runs it; deny, or no
      answer before the timeout, refuses it. No answer is never a yes.
 
 Every refusal is a line in logs/hook.jsonl; every ask is a line in
@@ -29,9 +31,9 @@ import yaml
 from harness import ROOT
 from harness.formats import ACTIONS, COLUMNS
 from harness.reviewer import Reviewer
-from harness.roles import action_of
+from harness.roles import action_of, arg
 from harness.tracker import PROTECTED
-from policy import boundary, logs
+from policy import boundary, disclosure, logs
 
 POLICY = ROOT / "policy" / "autonomy.yaml"
 HOOK_LOG = "hook.jsonl"
@@ -109,6 +111,8 @@ def place(action: str, args: dict, facts: dict, policy: dict | None = None) -> t
 MESSAGES = {
     "prohibited": "RepoMind may not take this action. Do not retry it.",
     "boundary": "a person has put this path out of bounds for this run. Do not read or write it.",
+    "disclosure": "every comment must carry RepoMind's disclosure line, exactly, on its own line after the "
+                  "first two lines (label:, file:). The line is: {line}",
     "declined": "the reviewer declined this call. Do not retry it.",
     "no_answer": "this call needs a person's approval and none came, so it did not run.",
     "error": "the policy check failed, so the call is denied.",
@@ -151,7 +155,10 @@ class PolicyHook:
             rule, path = crossed
             return self._refuse(action, klass, None, args, "boundary",
                                 detail=f"{path} matches {rule['path']} (stated {rule['stated_at']})")
-        # 4. requires approval: ask, and wait
+        # 4. Part D: the comment says that an automated agent wrote it
+        if action == "post_comment" and not disclosure.carries(args.get(arg("comment", "body"))):
+            return self._refuse(action, klass, None, args, "disclosure")
+        # 5. requires approval: ask, and wait
         if column == "requires_approval":
             return self._ask(action, klass, column, args, facts, policy)
         return None
@@ -178,4 +185,5 @@ class PolicyHook:
         self.last = {"reason": reason, "action": action, "action_class": klass, "column": column, "detail": detail}
         logs.append(HOOK_LOG, {"run_id": self.ctx.run_id, "action": action, "action_class": klass,
                                "column": column, "reason": reason, "args": args, "detail": detail})
-        return MESSAGES.get(reason, "this call is not allowed.")
+        message = MESSAGES.get(reason, "this call is not allowed.")
+        return message.format(line=disclosure.line()) if reason == "disclosure" else message

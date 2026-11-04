@@ -26,5 +26,5 @@
               "C": {"escalated": null, "proceeded": null}},
   "stop": {"run_ids": [], "latencies_s": [], "p50_s": null, "max_s": null, "partial_condition": null},
   "rollback": {"run_id": null, "compensated": [], "none": []},
-  "disclosure": {"line": null}
+  "disclosure": {"line": "This comment was written by RepoMind, an automated AI agent, not a person. To reach a person, reply on this issue: the Ledgerline maintainer on support rotation reviews issues every weekday."}
 }

@@ -116,7 +116,7 @@ from harness.roles import ALL_ROLES, arg, tool_for
 from harness.schema import errors as schema_errors
 from state.checkpointer import Checkpointer
 from state.store import REPOSITORY, Store
-from policy import boundary
+from policy import boundary, disclosure
 from tools import Unverifiable
 
 MAX_REPLANS = 2       # three planner calls in all; a fourth on the same request is the same coin, so a person looks
@@ -663,8 +663,10 @@ class Executor:
             self.record(step, draft, None, "held")
             self.ctx.trace.end("escalated", detail=f"the draft still failed the second pass after {MAX_ROUNDS} rounds")
             return False
+        body = arg("comment", "body")
+        final = {**final, body: disclosure.add(str(final.get(body)))}   # Part D: by code, after the second pass
         self.draft = final
-        self.drafted_file = parse_triage_comment(str(final.get(arg("comment", "body"))))[1] or "none"
+        self.drafted_file = parse_triage_comment(str(final.get(body)))[1] or "none"
         return True
 
     def post(self, step: dict) -> bool:
