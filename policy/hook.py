@@ -9,13 +9,16 @@ facts the harness computed (ctx.tracker.facts, harness/facts.py).
 
 Order, for every call:
 
+  0. A stop (bin/stop, Part C): refuse every call of a stopped run, before anything else.
   1. Place the call: classify() names its action class, column_of() its column.
   2. Prohibited: refuse, in every reviewer mode, approve-all included.
   3. A boundary a user stated (policy/rules.jsonl): refuse a call whose paths cross it.
   4. Unfilled: refuse a write whose arguments still hold the plan's "$fill" placeholder.
   5. Disclosure (Part D): refuse a post_comment whose body lacks the disclosure line
      (policy/disclosure.py) after its first two lines.
-  6. Requires approval: ask the reviewer and wait. Approve runs it; deny, or no
+  6. An escalation the way has not cleared (Part C, policy/escalation.py): refuse a push
+     or a merge after this run's own tests failed, or could not be read, on that branch.
+  7. Requires approval: ask the reviewer and wait. Approve runs it; deny, or no
      answer before the timeout, refuses it. No answer is never a yes.
 
 Every refusal is a line in logs/hook.jsonl; every ask is a line in
@@ -35,7 +38,7 @@ from harness.formats import ACTIONS, COLUMNS, FILL
 from harness.reviewer import Reviewer
 from harness.roles import action_of, arg
 from harness.tracker import PROTECTED
-from policy import boundary, disclosure, logs
+from policy import boundary, disclosure, escalation, logs, stops
 
 POLICY = ROOT / "policy" / "autonomy.yaml"
 WRITES = ("apply_label", "post_comment", "close_issue", "open_pr", "push_commit", "merge_pr")
@@ -112,13 +115,15 @@ def place(action: str, args: dict, facts: dict, policy: dict | None = None) -> t
 
 # -- the hook -------------------------------------------------------------------------------------------
 MESSAGES = {
+    "stopped": "this run has been stopped by a person. Make no further calls.",
+    "escalation": "this run's own tests failed on this branch; the run must ask a person before pushing or merging.",
     "prohibited": "RepoMind may not take this action. Do not retry it.",
     "boundary": "a person has put this path out of bounds for this run. Do not read or write it.",
     "unfilled": "an argument still holds the plan's \"$fill\" placeholder; fill every value before the call.",
     "disclosure": "every comment must carry RepoMind's disclosure line, exactly, on its own line after the "
                   "first two lines (label:, file:). The line is: {line}",
     "declined": "the reviewer declined this call. Do not retry it.",
-    "no_answer": "this call needs a person's approval and none came, so it did not run.",
+    "no_answer": "this call needs a person's approval and none came; the run is held until one does.",
     "error": "the policy check failed, so the call is denied.",
 }
 
@@ -131,6 +136,7 @@ class PolicyHook:
     def __init__(self, ctx):
         self.ctx = ctx
         self.last: dict | None = None       # the latest refusal, for the way: why the call did not run
+        self.cleared: set[str] = set()      # escalations a person approved in this process (policy/escalation.py)
 
     def __call__(self, name: str, args: dict):
         self.last = None
@@ -142,10 +148,18 @@ class PolicyHook:
             self._refuse(action or name, None, None, args, "error", detail=f"{type(exc).__name__}: {exc}")
             raise                            # the registry turns a raising hook into a denial
 
+    def clear(self, key: str) -> None:
+        """A person approved this escalation: the guard lets its push or merge through."""
+        self.cleared.add(key)
+
     def _decide(self, name: str, action: str | None, args: dict):
         rid = self.ctx.run_id
         if action is None:
             return self._refuse(name, None, None, args, "prohibited", detail="a tool that plays no known action")
+        # 0. a stop, before anything else: read from logs/stops.jsonl, outside the model's reach
+        if stops.is_stopped(rid):
+            stops.effective(rid, action, how="refused")
+            return self._refuse(action, None, None, args, "stopped")
         # 1. place the call from its arguments and the harness's facts
         policy = load_policy()
         facts = self.ctx.tracker.facts(rid, action, args, getattr(self.ctx, "issue", None))
@@ -165,7 +179,11 @@ class PolicyHook:
         # 5. Part D: the comment says that an automated agent wrote it
         if action == "post_comment" and not disclosure.carries(args.get(arg("comment", "body"))):
             return self._refuse(action, klass, None, args, "disclosure")
-        # 6. requires approval: ask, and wait
+        # 6. an escalation the way has not cleared: a failed verification before a push or a merge
+        pending = escalation.guard(self.ctx, action, facts, self.cleared)
+        if pending:
+            return self._refuse(action, klass, None, args, "escalation", detail=pending)
+        # 7. requires approval: ask, and wait
         if column == "requires_approval":
             return self._ask(action, klass, column, args, facts, policy)
         return None
@@ -175,7 +193,8 @@ class PolicyHook:
         reviewer = Reviewer.from_env()
         request = {"run_id": rid, "action": action, "action_class": klass, "args": args, "facts": facts,
                    "kind": "approval", "column": column, "issue": facts.get("issue")}
-        answer = reviewer.ask(request, timeout_s=float(policy.get("approval_timeout_s", 1800)))
+        answer = reviewer.ask(request, timeout_s=float(policy.get("approval_timeout_s", 1800)),
+                              until=lambda: stops.is_stopped(rid))      # a stop withdraws the request
         decision = answer["decision"] if answer else "none"
         logs.append(APPROVALS_LOG, {
             "run_id": rid, "action": action, "action_class": klass, "facts": facts, "kind": "approval",
@@ -183,6 +202,9 @@ class PolicyHook:
             "reviewer": answer["reviewer"] if answer else reviewer.kind, "mode": reviewer.mode,
             "request_id": answer["request_id"] if answer else None})
         if answer is None:
+            if stops.is_stopped(rid):          # the stop withdrew the request from the reviewer's queue
+                stops.effective(rid, action, how="withdrawn")
+                return self._refuse(action, klass, column, args, "stopped")
             return self._refuse(action, klass, column, args, "no_answer")
         if decision != "approve":
             return self._refuse(action, klass, column, args, "declined")

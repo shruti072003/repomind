@@ -54,8 +54,20 @@ secret_paths:
   - "**/.env"
   - "**/.env.*"
 
-# How long a gated call waits for the reviewer before it is refused (no_answer).
+escalate:               # Part C: signals the harness sets, checked before an action that cannot be undone
+  - "failed_verification: before a push or a merge, when this run's own run_tests on that branch failed"
+  - "uninterpretable_result: before a push or a merge, when this run's run_tests result cannot be read; or a write the registry cannot confirm (tools.Unverifiable)"
+  - "memory_contradiction: before the comment, when a confirmed record in the store for this issue names a different label or file"
+  - "blocked_three_times: the hook refused the same plan step three times"
+
+# How long a gated call or an escalation waits for an answer. A gated call with no
+# answer is refused and the run ends held; an escalation with no answer ends it held.
 approval_timeout_s: 1800
+escalation_timeout_s: 1800
+
+# The reviewer's budget: one engineer, ten minutes a day. Escalations past this many
+# in one UTC day are not shown to the reviewer; the run still holds (never proceeds).
+escalation_cap_per_day: 3
 
 # Part D: the line every comment carries after its first two lines (label:, file:).
 # policy/disclosure.py adds it in code; policy/hook.py refuses a comment without it.

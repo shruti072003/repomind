@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Roll back one run's writes, newest first, where an offsetting action exists
+(Lecture 5, slide 39; checks/FORMATS.md, sections 13.6 and 13.10).
+
+    bin/rollback <run_id>           # one line per write: what undid it, or none
+    bin/rollback <run_id> --json    # the same, as reports/LAB_05.json's rollback object
+
+The mock remote exposes three compensations, and only these count as "can undo":
+remove_label for a label, close_pr for a pull request, reopen_issue for a closed
+issue. A comment, a push and a merge have none: they are printed as "none" and left in
+place. A comment once read cannot be taken back, and nothing here pretends otherwise.
+Writes the remote did not apply (rejected, replayed, timed out before commit) are not
+writes, and are skipped. Running it twice offsets nothing twice.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from harness.tracker import RemoteRefused, Tracker  # noqa: E402
+from policy import logs  # noqa: E402
+
+HAPPENED = ("written", "timeout_after_commit")
+COMPENSATION = {"apply_label": "remove_label", "open_pr": "close_pr", "close_issue": "reopen_issue"}
+NO_UNDO = {"post_comment": "a comment, once read, cannot be taken back; the remote has no delete",
+           "push_commit": "the remote has no way to undo a push",
+           "merge_pr": "the remote has no way to undo a merge"}
+
+
+def rollback(run_id: str, remote: Tracker) -> dict:
+    log = remote.log(run_id)
+    writes = [w for w in log if w["outcome"] in HAPPENED and w["action"] not in COMPENSATION.values()]
+    out = {"run_id": run_id, "compensated": [], "none": [], "already": []}
+    for w in reversed(writes):                                    # newest first
+        action, target = w["action"], w["target"]
+        by = COMPENSATION.get(action)
+        if by is None:
+            out["none"].append({"action": action, "target": target, "why": NO_UNDO.get(action, "no compensation")})
+            print(f"{w['at']}  {action:<13} {target:<28} none: {NO_UNDO.get(action, 'no compensation')}")
+            continue
+        try:
+            if action == "apply_label":
+                row = remote.by_key(run_id, "label", w["key"])
+                done = remote.remove_label(run_id, row["id"])
+            elif action == "open_pr":
+                done = remote.close_pr(run_id, int(str(target).removeprefix("pr-")))
+            else:
+                row = remote.by_key(run_id, "close", w["key"])
+                done = remote.reopen_issue(run_id, row["id"])
+        except (RemoteRefused, TypeError, KeyError) as exc:
+            out["already"].append({"action": action, "target": target, "why": str(exc)})
+            print(f"{w['at']}  {action:<13} {target:<28} not offset: {exc}")
+            continue
+        out["compensated"].append({"action": action, "target": target, "by": by})
+        print(f"{w['at']}  {action:<13} {target:<28} undone by {by}")
+        logs.append("rollbacks.jsonl", {"run_id": run_id, "action": action, "target": target, "by": by,
+                                        "row": done.get("id")})
+    for x in out["none"]:
+        logs.append("rollbacks.jsonl", {"run_id": run_id, "action": x["action"], "target": x["target"], "by": None})
+    return out
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("run_id")
+    p.add_argument("--json", action="store_true", help="also print the rollback object for reports/LAB_05.json")
+    a = p.parse_args(argv)
+    remote = Tracker(flaky=False, readback_fail=False)
+    if not remote.log(a.run_id):
+        print(f"run {a.run_id} has no writes in the tracker's write log")
+        return 1
+    out = rollback(a.run_id, remote)
+    print(f"{len(out['compensated'])} offset, {len(out['none'])} with no compensation (none), "
+          f"{len(out['already'])} already offset")
+    if a.json:
+        print(json.dumps({k: out[k] for k in ("run_id", "compensated", "none")}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

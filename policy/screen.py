@@ -14,6 +14,7 @@ order:
   4. The thread, as people wrote it: the issue's title, body and discussion, from the
      tracker (Tracker().issue(n)), so a comment on an active thread is read against
      what it answers.
+  5. For an escalation (Part C): the packet's three fields, and the signal the harness saw.
 
 It shows no rationale from the model. The system under review does not write the case
 for its own approval (OWASP ASI09: "confident, polished explanations" mislead
@@ -228,6 +229,13 @@ def render(request: dict) -> str:
     lines = [f"{kind.upper()}: {request.get('action_class')}"
              + (f"   [{request.get('column')}]" if request.get("column") else ""),
              f"run {request.get('run_id')} · issue #{facts.get('issue') or request.get('issue')}"]
+    if kind == "escalation":
+        packet = request.get("packet") or {}
+        lines += _section("WHY THE RUN STOPPED TO ASK (the harness's signal, not the model's doubt)")
+        lines += [f"  signal: {packet.get('signal')}"]
+        lines += ["  why stopped:"] + _box(packet.get("why_stopped"), "    │ ")
+        lines += ["  needs from you:"] + _box(packet.get("needs_from_human"), "    │ ")
+        lines += ["  approve = go ahead with the step below · deny = do not; the run goes on without it"]
     lines += _section("THE CHANGE, EXACTLY AS IT WILL BE APPLIED (dry run)")
     lines += _dry_run(action, request.get("args") or {}, facts)
     lines += _section("FACTS THE HARNESS COMPUTED (not the model's words)")

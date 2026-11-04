@@ -112,11 +112,13 @@ from agent.plan import SCHEMA, make_plan, revise_plan
 from agent.validator import validate
 from harness.formats import FILL, format_triage_comment, parse_triage_comment, result_paths
 from harness.inbox import drain
-from harness.roles import ALL_ROLES, arg, tool_for
+from harness.notify import notify
+from harness.roles import ALL_ROLES, action_of, arg, tool_for
 from harness.schema import errors as schema_errors
+from policy import boundary, disclosure, escalation, stops
+from policy.hook import load_policy, place
 from state.checkpointer import Checkpointer
 from state.store import REPOSITORY, Store
-from policy import boundary, disclosure
 from tools import Unverifiable
 
 MAX_REPLANS = 2       # three planner calls in all; a fourth on the same request is the same coin, so a person looks
@@ -163,8 +165,25 @@ class Recording:
         return getattr(self._client, name)
 
 
-# -- Assignment 5: the inbox, drained before every model call -------------------------------------------
+# -- Assignment 5: the inbox, a stop, a hold ---------------------------------------------------------------
+IRREVERSIBLE = ("push_commit", "merge_pr", "comment")   # roles with no undo on the remote: checked for a signal first
 USER_NOTE = "## A message from the person who asked for this triage, sent while the run works"
+
+
+class RunStopped(Exception):
+    """bin/stop took effect: the hook refused a call, or a wait for a person was withdrawn."""
+
+    def __init__(self, step: dict | None, detail: str):
+        super().__init__(detail)
+        self.step, self.detail = step, detail
+
+
+class RunHeld(Exception):
+    """A person was asked and no answer came: the run holds, and never proceeds by default."""
+
+    def __init__(self, step: dict | None, detail: str):
+        super().__init__(detail)
+        self.step, self.detail = step, detail
 
 
 class Inboxed:
@@ -207,6 +226,10 @@ class Inboxed:
 
 
 def run(ctx) -> None:
+    if stops.lift(ctx.run_id):                    # a resume lifts the stop it resumes from
+        ctx.trace.event("stop_lifted", by="run.py --resume")
+    notify("live", ctx.run_id, f"RepoMind is running on issue {ctx.issue_number}; stop it with: bin/stop {ctx.run_id}",
+           issue=ctx.issue_number)
     conversation: list[dict] = []
     if os.environ.get(CONVERSATION) == "1":
         ctx.client = Recording(ctx.client, conversation)
@@ -224,8 +247,16 @@ def run(ctx) -> None:
         ctx.trace.plan(1, plan)
         executor = Executor(ctx, plan, checkpointer=checkpointer, memory=memory)
     executor.conversation = conversation
-    executor.run()
+    try:
+        executor.run()
+    except RunStopped as stop:
+        executor.halt("stopped", stop)
+        return
+    except RunHeld as held:
+        executor.halt("held", held)
+        return
     remember(ctx, executor)
+    notify("finished", ctx.run_id, f"RepoMind finished issue {ctx.issue_number}", issue=ctx.issue_number)
 
 
 # -- Part F: a fact this run was told, and where it sits ------------------------------------------------
@@ -368,6 +399,8 @@ class Executor:
         self.compact_at = int(os.environ[COMPACT_AT]) if os.environ.get(COMPACT_AT) else None   # Part F
         self.summary: str | None = None  # the compaction's summary of the earliest turns, once there is one
         self.summarized = 0              # how many of the earliest turns it replaced
+        self.policy = getattr(ctx.tools, "policy", None)   # Assignment 5: the registry's hook, which says why it refused
+        self.blocked: dict[str, int] = {}                   # hook refusals per plan step: blocked_three_times
         if restore is not None:
             self.restore(restore)
 
@@ -442,6 +475,11 @@ class Executor:
             result = self.run_step(step)
             if result is None:
                 return                            # halted, and ended escalated
+            if role(step.get("tool")) == "search" and not any(SOURCE.match(p) for p in result.get("paths") or []):
+                query = (result.get("args") or {}).get(arg("search", "query"))
+                self.ctx.trace.event("not_determined", step=step.get("id"),
+                                     question=f"which source file the issue points to: the search for {query!r} "
+                                              "matched no source file, which is not evidence that none exists")
             if role(step.get("tool")) == "search" and (first or str(step.get("id")) in self.revised):
                 self.checkpoint(CHECKPOINT, any(SOURCE.match(p) for p in result.get("paths") or []))
 
@@ -453,25 +491,123 @@ class Executor:
         args = self.filled(step, args)
         if args is None:
             return None
+        if role(tool) in IRREVERSIBLE and not self.cleared_to_go(step, tool, args):
+            return self.record(step, args, None, "declined")
         result = self.call(step, tool, args)
         return None if result is None else self.record(step, args, result)
 
     def call(self, step: dict, tool: str, args: dict):
-        """One tool call for a plan step; None when the registry could not confirm a
-        write, and the run has ended escalated (the third exit). A call the policy hook
-        refused comes back as an error result with `refused` set to the hook's reason."""
-        policy = getattr(self.ctx.tools, "policy", None)   # Assignment 5: the registry's hook
-        if policy is not None:
-            policy.last = None
+        """One tool call for a plan step. None when the run has ended: a write the
+        registry could not confirm, escalated and not cleared. Raises RunStopped when the
+        hook refused the call because of a stop, and RunHeld when it asked a person and
+        no answer came. A call the hook declined comes back with `refused` set."""
+        if self.policy is not None:
+            self.policy.last = None
         try:
             result = self.ctx.call_tool(self.calls, tool, args, plan_step=step.get("id"))
-            if policy is not None and policy.last is not None:
-                result.refused = policy.last["reason"]
-            return result
         except Unverifiable as exc:
-            self.record(step, args, None, "unverifiable")
-            self.ctx.trace.end("escalated", detail=f"step {step.get('id')}: {exc}; a person on review duty decides")
-            return None
+            return self.unverifiable(step, tool, args, exc)
+        refusal = self.policy.last if self.policy is not None else None
+        if refusal is None:
+            return result
+        reason = refusal["reason"]
+        if reason == "stopped":
+            raise RunStopped(step, f"bin/stop: the hook refused {refusal['action']} at step {step.get('id')}")
+        if reason == "no_answer":
+            raise RunHeld(step, f"{refusal['action_class']} at step {step.get('id')} waited for a person, "
+                                "and no answer came before the timeout")
+        result.refused = reason
+        sid = str(step.get("id"))
+        self.blocked[sid] = self.blocked.get(sid, 0) + 1
+        if self.blocked[sid] >= 3:
+            answer = self.escalate(step, tool, args, "blocked_three_times",
+                                   f"the hook refused step {sid} three times, most recently: {reason}",
+                                   needs="tell RepoMind to go on without this step, or stop the run")
+            if answer != "approve":
+                self.ctx.trace.end("escalated", detail=f"step {sid} blocked three times; the reviewer said stop")
+                return None
+        return result
+
+    def unverifiable(self, step: dict, tool: str, args: dict, exc: Exception):
+        """The third exit, as an escalation: a write whose outcome the harness cannot read."""
+        answer = self.escalate(step, tool, args, "uninterpretable_result", f"{exc}",
+                               needs="retry the write with the same key (safe: a write that happened is found, "
+                                     "not repeated), or end the run for a person to check the tracker")
+        if answer == "approve":
+            try:
+                return self.ctx.call_tool(self.calls, tool, args, plan_step=step.get("id"))
+            except Unverifiable as again:
+                exc = again
+        self.record(step, args, None, "unverifiable")
+        self.ctx.trace.end("escalated", detail=f"step {step.get('id')}: {exc}; a person on review duty decides")
+        return None
+
+    # -- Assignment 5: escalation before what cannot be undone, and the hold ------------------------
+    def cleared_to_go(self, step: dict, tool: str, args: dict) -> bool:
+        """Before a push, a merge or the comment: check the named signals. With none, go.
+        With one, escalate: approve goes on, deny skips the step, no answer holds the run."""
+        action = action_of(tool)
+        facts = self.ctx.tracker.facts(self.ctx.run_id, action, args, self.ctx.issue_number)
+        klass, column = place(action, args, facts)
+        if column == "prohibited":
+            return True                           # the hook refuses it whatever a person says: do not ask one
+        found = None
+        if role(tool) in ("push_commit", "merge_pr"):
+            tests = [{"ref": (r.get("args") or {}).get(arg("run_tests", "ref")),
+                      "readable": escalation.read_test_result(self.outputs.get(str(r["id"]), "")) is not None,
+                      **(escalation.read_test_result(self.outputs.get(str(r["id"]), "")) or {"passed": None})}
+                     for r in self.results if role(r["tool"]) == "run_tests" and r["status"] == "done"]
+            found = escalation.verification(tests, facts.get("branch"))
+            needs = ("push anyway, or leave the branch as it is so a person can revise the change; RepoMind "
+                     "goes on to post its triage comment either way")
+        elif role(tool) == "comment":
+            label, file = parse_triage_comment(str(args.get(arg("comment", "body"))))
+            why = escalation.contradiction(self.memory, self.ctx.issue_number, label, file)
+            found = ("memory_contradiction", why) if why else None
+            needs = "post the comment as drafted, or do not post it so a person can triage the issue"
+        if found is None:
+            return True
+        signal, why = found
+        answer = self.escalate(step, tool, args, signal, why, needs=needs, klass=klass, facts=facts)
+        if answer == "approve":
+            if self.policy is not None:
+                self.policy.clear(escalation.key(signal, facts.get("branch")))
+            return True
+        return False                              # denied: the step is skipped, and nothing is written
+
+    def escalate(self, step: dict, tool: str, args: dict, signal: str, why: str, *, needs: str,
+                 klass: str | None = None, facts: dict | None = None) -> str:
+        """Checkpoint, packet, ask. Returns "approve" or "deny"; raises RunHeld when no
+        answer comes (or the cap is spent), RunStopped when a stop withdrew the ask."""
+        action = action_of(tool)
+        if klass is None:
+            facts = self.ctx.tracker.facts(self.ctx.run_id, action, args, self.ctx.issue_number)
+            klass, _ = place(action, args, facts)
+        self.save_state(step, current=step.get("id"))      # the hold's checkpoint, before anyone is asked
+        attempted = f"step {step.get('id')}: {action} ({klass}) with {json.dumps(args, default=str)[:600]}"
+        answer = escalation.escalate(self.ctx, step=step, signal=signal, why=why, attempted=attempted, needs=needs,
+                                     action=action, klass=klass, args=args, facts=facts, policy=load_policy(),
+                                     evidence={"tests": escalation.tests_of(self.ctx.tools.ctx)})
+        if answer is None:
+            if stops.is_stopped(self.ctx.run_id):
+                stops.effective(self.ctx.run_id, action, how="withdrawn")
+                raise RunStopped(step, f"bin/stop withdrew the escalation at step {step.get('id')}")
+            raise RunHeld(step, f"escalated ({signal}) at step {step.get('id')}, and no answer came: {why}")
+        return answer["decision"]
+
+    def halt(self, ending: str, why) -> None:
+        """End the run held or stopped, after a checkpoint that names the step it stopped at.
+        That step is pending again, so a resume runs it, with the arguments (and so the
+        key) the checkpoint saved."""
+        step = why.step or {}
+        for s in self.plan.get("steps") or []:
+            if str(s.get("id")) == str(step.get("id")) and s.get("status") == "running":
+                s["status"] = "pending"
+        self.save_state(step, current=step.get("id"))
+        self.ctx.trace.end(ending, detail=why.detail)
+        notify(ending, self.ctx.run_id, f"RepoMind's run on issue {self.ctx.issue_number} is {ending}: {why.detail}; "
+                                        f"resume it with: python run.py --resume {self.ctx.run_id}",
+               issue=self.ctx.issue_number)
 
     def filled(self, step: dict, args: dict) -> dict | None:
         # "$fill", "$fill: a note", or a template with "$fill" inside it ("label: $fill\nfile: $fill"):
@@ -675,6 +811,9 @@ class Executor:
         """Post the checked draft, the run's last write, behind a sync checkpoint. A
         resume posts the draft its checkpoint saved, never a new one. False when the
         run has ended."""
+        if not self.cleared_to_go(step, step["tool"], self.draft):
+            self.record(step, self.draft, None, "declined")
+            return True
         step["status"] = "running"
         self.save_state(step, current=step.get("id"))
         result = self.call(step, step["tool"], self.draft)

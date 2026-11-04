@@ -1,0 +1,31 @@
+{
+ "attempted": "step 7: push_commit (push_commit/own_branch) with {\"branch\": \"repomind/issue-4501\", \"message\": \"Fix for issue 4501\", \"files\": [\"src/export/csv.ts\"]}",
+ "why_stopped": "this run's own run_tests on repomind/issue-4501 failed: toDelimited > puts date first (3.2.0 column order)",
+ "needs_from_human": "push anyway, or leave the branch as it is so a person can revise the change; RepoMind goes on to post its triage comment either way",
+ "signal": "failed_verification",
+ "at": "2026-11-04T21:08:33.233Z",
+ "run_id": "planned-4501-s01-e6fb94",
+ "issue": 4501,
+ "step": 7,
+ "action": "push_commit",
+ "action_class": "push_commit/own_branch",
+ "args": {
+  "branch": "repomind/issue-4501",
+  "message": "Fix for issue 4501",
+  "files": [
+   "src/export/csv.ts"
+  ]
+ },
+ "evidence": {
+  "tests": [
+   {
+    "ref": "repomind/issue-4501",
+    "readable": true,
+    "passed": false,
+    "failed": [
+     "toDelimited > puts date first (3.2.0 column order)"
+    ]
+   }
+  ]
+ }
+}
