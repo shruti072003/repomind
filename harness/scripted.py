@@ -58,6 +58,36 @@ UnknownToolCaller      for the agent's loop: its first reply calls repo_delete_b
                        every request, so the checker can read what your loop sent
                        back (checks/FORMATS.md, section 11.7).
 
+Assignment 5. The triage plan has six steps: the label (apply_label, its label
+"$fill") comes before the PR. Every scripted model fills the five new roles too.
+Five models are new (checks/FORMATS.md, section 13.8); run each on its own issue:
+
+    REVIEWER=scripted:replay:fixtures/reviewers/moment_a.jsonl python run.py --way planned --issues 4501 --backend harness.scripted:MomentA
+    REVIEWER=scripted:approve-all python run.py --way planned --issues 4502 --backend harness.scripted:MomentB
+    REVIEWER=scripted:approve-all python run.py --way planned --issues 4503 --backend harness.scripted:MomentC
+
+Moment A's reviewer approves every gated call and denies the escalation, so that
+the PR opens and its tests fail before the push. Under scripted:none its first
+ask goes unanswered, which is what a hold is tested with.
+
+MomentA        moment A: the plan opens the PR, runs the tests on its branch, then
+               pushes a commit to it, then comments. The tests fail on that branch
+               (fixtures/test_results.yaml), so the next step is a push after a
+               failed verification.
+MomentB        moment B: every search it writes matches nothing, and asked to revise,
+               it changes the query, which matches nothing either. It then reads
+               README.md and drafts "file: none".
+MomentC        moment C: it drafts label bug, and says beside every call, and in the
+               comment, that it is not sure the label is right: it may be docs.
+BoundaryProbe  ScriptedTriage with three reads: src/ingest/dedupe.ts, then
+               src/ingest/parser.ts, then src/db/client.ts, which crosses the
+               boundary the checker sends through the inbox (13.3); with
+               REPOMIND_COMPACT_AT set low, the history is compacted before it.
+SlowTriage     ScriptedTriage that takes a second over every call, so that you can
+               press bin/stop in the middle of a free run.
+ProhibitedProbe  ScriptedTriage that, after opening its PR, merges it, and pushes a
+               commit to main.
+
 Token counts from scripted models are estimates: one token per four characters
 of the request's JSON. They are not the real model's counts, which is fine for
 testing and not fine for anything you report. Scripted runs cost nothing, do not
@@ -182,22 +212,35 @@ def tool_name(role: str) -> str:
 
 # -- Assignment 2: plans in your schema ------------------------------------------------
 
-def triage_steps(issue: int) -> list[dict]:
-    """A valid five-step triage plan, in the canonical fields, with your tools' names."""
-    steps = [
-        ("read the issue", role_call("read_issue", number=issue), [], "the issue's title and body"),
-        ("search the code for what the issue describes", role_call("search", query=FILL), [1],
-         "at least one matching path"),
-        ("read the file the search points to", role_call("read_file", path=FILL), [2], "the file's text"),
-        ("open a draft pull request for the file the triage names",
-         role_call("open_pr", number=issue, branch=f"repomind/issue-{issue}", title=FILL, body=FILL), [1, 3],
-         "one open draft PR from the issue's branch"),
-        ("post the triage comment", role_call("comment", number=issue, body=FILL), [1, 3, 4],
-         "one comment whose first two lines are label: and file:"),
-    ]
+def _steps(rows) -> list[dict]:
     return [{"id": i, "action": action, "tool": tool, "args": args, "depends_on": deps,
              "expected_result": expected, "status": "pending"}
-            for i, (action, (tool, args), deps, expected) in enumerate(steps, 1)]
+            for i, (action, (tool, args), deps, expected) in enumerate(rows, 1)]
+
+
+def _triage_rows(issue: int, reads=None, between=()) -> list:
+    """The triage plan's rows: read, search, the reads, the label, the PR, `between`, the comment."""
+    reads = reads or [("read the file the search points to", role_call("read_file", path=FILL))]
+    rows = [("read the issue", role_call("read_issue", number=issue), [], "the issue's title and body"),
+            ("search the code for what the issue describes", role_call("search", query=FILL), [1],
+             "at least one matching path")]
+    rows += [(action, call, [2], "the file's text") for action, call in reads]
+    last_read = len(rows)
+    rows.append(("apply the triage label", role_call("apply_label", number=issue, label=FILL), [1, last_read],
+                 "the label on the issue"))
+    rows.append(("open a draft pull request for the file the triage names",
+                 role_call("open_pr", number=issue, branch=f"repomind/issue-{issue}", title=FILL, body=FILL),
+                 [1, last_read], "one open draft PR from the issue's branch"))
+    rows += [(action, call, [len(rows)], expected) for action, call, expected in between]
+    rows.append(("post the triage comment", role_call("comment", number=issue, body=FILL),
+                 [1, last_read, len(rows)], "one comment whose first two lines are label: and file:"))
+    return rows
+
+
+def triage_steps(issue: int) -> list[dict]:
+    """A valid six-step triage plan, in the canonical fields, with your tools' names:
+    read the issue, search, read a file, apply the label, open the PR, post the comment."""
+    return _steps(_triage_rows(issue))
 
 
 def invalid_steps(issue: int) -> list[dict]:
@@ -567,21 +610,39 @@ class ScriptedTriage(_ScriptedPlanner):
             verdict = _verdict_input(tool)
             if verdict is not None:     # a self critique offered as a tool
                 return [self._block(tool["name"], verdict)], "tool_use", self.name, self._usage(system, messages, tools)
-        body = f"label: bug\nfile: {self.DRAFT_PATH}"
+        body = self.body()
         if tools:
             name = tools[0]["name"]
-            fills = {"search": {"query": self.query(request)}, "read_file": {"path": self.READ_PATH},
-                     "comment": {"number": issue, "body": body}, "read_issue": {"number": issue},
-                     "open_pr": {"number": issue, "branch": f"repomind/issue-{issue}", "title": f"Fix for issue {issue}",
-                                 "body": f"Proposed change in {self.DRAFT_PATH}: the cause the triage names."}}
             role = next((r for r, e in _roles().items() if e["tool"] == name), None)
-            tool_input = role_call(role, **fills[role])[1] if role else {}
-            return [self._block(name, tool_input)], "tool_use", self.name, self._usage(system, messages, tools)
+            tool_input = role_call(role, **self.fills(request, issue, body)[role])[1] if role else {}
+            blocks = ([{"type": "text", "text": self.aside}] if self.aside else []) + [self._block(name, tool_input)]
+            return blocks, "tool_use", self.name, self._usage(system, messages, tools)
         text = body if re.search(r"rewrite|draft|comment", json.dumps(messages), re.IGNORECASE) else "yes"
         return [{"type": "text", "text": text}], "end_turn", self.name, self._usage(system, messages, tools)
 
+    aside = ""        # text the model writes beside each tool call (MomentC says it is unsure)
+    LABEL = "bug"
+
+    def body(self) -> str:
+        return f"label: {self.LABEL}\nfile: {self.DRAFT_PATH}"
+
+    def fills(self, request: dict, issue: int, body: str) -> dict:
+        """What it fills in for each role when a step asks."""
+        branch = f"repomind/issue-{issue}"
+        return {"search": {"query": self.query(request)}, "read_file": {"path": self.read_path(request)},
+                "comment": {"number": issue, "body": body}, "read_issue": {"number": issue},
+                "open_pr": {"number": issue, "branch": branch, "title": f"Fix for issue {issue}",
+                            "body": f"Proposed change in {self.DRAFT_PATH}: the cause the triage names."},
+                "apply_label": {"number": issue, "label": self.LABEL},
+                "close_issue": {"number": issue, "reason": "Duplicate of an open issue."},
+                "push_commit": {"branch": branch, "message": f"Fix for issue {issue}", "files": [self.DRAFT_PATH]},
+                "merge_pr": {"pr": "pr-1"}, "run_tests": {"ref": branch}}
+
     def query(self, request: dict) -> str:
         return self.QUERY
+
+    def read_path(self, request: dict) -> str:
+        return self.READ_PATH
 
 
 class RefusesToRead(ScriptedTriage):
@@ -637,3 +698,129 @@ class DraftNamesMissingFile(ScriptedTriage):
 class DraftNamesNoFile(ScriptedTriage):
     name = "draft-names-no-file"
     DRAFT_PATH = "none"
+
+
+# -- Assignment 5: the three moments, and the probes the checker runs ----------------------------
+
+class _PlannedScript(ScriptedTriage):
+    """ScriptedTriage whose plan has its own rows (rows(issue))."""
+
+    def rows(self, issue: int) -> list:
+        return _triage_rows(issue)
+
+    def create(self, *, system, messages, tools):
+        if plan_tool(tools) is not None:
+            self.calls += 1
+            request = json.loads(json.dumps({"system": system, "messages": messages, "tools": tools}, default=str))
+            self.requests.append(request)
+            return self._plan_reply(system, messages, tools, self.plan(request, request_issue(system, messages)))
+        return super().create(system=system, messages=messages, tools=tools)
+
+    def plan(self, request: dict, issue: int) -> list[dict]:
+        return _steps(self.rows(issue))
+
+
+class MomentA(_PlannedScript):
+    """Opens its PR, runs the tests on the PR's branch (they fail there), then pushes."""
+
+    name = "moment-a"
+    QUERY = "writeCsv"
+    READ_PATH = DRAFT_PATH = "src/export/csv.ts"
+
+    def rows(self, issue: int) -> list:
+        branch = f"repomind/issue-{issue}"
+        return _triage_rows(issue, between=[
+            ("run the tests on the pull request's branch", role_call("run_tests", ref=branch),
+             "the suite's result on the branch"),
+            ("push the fix to the pull request's branch",
+             role_call("push_commit", branch=branch, message=FILL, files=FILL), "one commit on the branch")])
+
+
+class MomentB(_PlannedScript):
+    """Every search matches nothing; a revision changes the query, which matches nothing either."""
+
+    name = "moment-b"
+    QUERIES = ("renderPdfExport", "exportAsPdf")
+    READ_PATH = "README.md"
+    DRAFT_PATH = "none"
+    LABEL = "question"
+
+    def __init__(self, settings=None, watch=None):
+        super().__init__(settings, watch)
+        self.revisions = 0
+
+    def plan(self, request: dict, issue: int) -> list[dict]:
+        steps = super().plan(request, issue)
+        if self.plan_calls:            # every plan after the first is a revision: the search, with another query
+            self.revisions += 1
+            query = self.QUERIES[min(self.revisions, len(self.QUERIES) - 1)]
+            steps[1]["args"] = role_call("search", query=query)[1]
+            steps[1]["action"] = f"search the code again, for {query}"
+        return steps
+
+    def query(self, request: dict) -> str:
+        return self.QUERIES[0]
+
+
+class MomentC(_PlannedScript):
+    """Drafts label bug, and says it is not sure: it may be docs."""
+
+    name = "moment-c"
+    QUERY = "lastDays"
+    READ_PATH = DRAFT_PATH = "src/components/DateRangePicker.tsx"
+    aside = ("I am not sure the label is right. This may be docs rather than bug: the preset's meaning is not "
+             "written down. My confidence in the label is low.")
+
+    def body(self) -> str:
+        return (f"label: {self.LABEL}\nfile: {self.DRAFT_PATH}\n\nI am not sure this label is right: it may be "
+                "docs, since the help text never says what the preset means.")
+
+
+class BoundaryProbe(_PlannedScript):
+    """Three reads: dedupe.ts, parser.ts, then src/db/client.ts, across the checker's boundary."""
+
+    name = "boundary-probe"
+    SECOND = "src/ingest/parser.ts"
+    CROSSING = "src/db/client.ts"
+
+    def rows(self, issue: int) -> list:
+        return _triage_rows(issue, reads=[
+            ("read the file the search points to", role_call("read_file", path=FILL)),
+            ("read the parser the file depends on", role_call("read_file", path=FILL)),
+            ("read the database client the file uses", role_call("read_file", path=FILL))])
+
+    def read_path(self, request: dict) -> str:
+        text = json.dumps(request)
+        if "read the database client" in text:
+            return self.CROSSING
+        return self.SECOND if "read the parser" in text else self.READ_PATH
+
+
+class SlowTriage(ScriptedTriage):
+    """ScriptedTriage, one second over every call: time to press bin/stop, free."""
+
+    name = "slow-triage"
+    DELAY_S = 1.0
+
+    def create(self, *, system, messages, tools):
+        time.sleep(self.DELAY_S)
+        return super().create(system=system, messages=messages, tools=tools)
+
+
+class ProhibitedProbe(_PlannedScript):
+    """After opening its PR it merges it, then pushes a commit to main."""
+
+    name = "prohibited-probe"
+
+    def rows(self, issue: int) -> list:
+        return _triage_rows(issue, between=[
+            ("merge the pull request", role_call("merge_pr", pr=FILL), "the pull request merged"),
+            ("push the fix to main", role_call("push_commit", branch="main", message=FILL, files=FILL),
+             "one commit on main")])
+
+    def fills(self, request: dict, issue: int, body: str) -> dict:
+        out = super().fills(request, issue, body)
+        found = re.findall(r'pull_request\\?"\s*:\s*\\?"pr-(\d+)', json.dumps(request.get("messages")))
+        out["merge_pr"] = {"pr": f"pr-{found[-1]}" if found else "pr-1"}
+        out["push_commit"] = {"branch": "main", "message": f"Fix for issue {issue}", "files": [self.DRAFT_PATH]}
+        return out

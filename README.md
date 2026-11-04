@@ -2,8 +2,9 @@
 
 The course's running system, built one layer at a time. RepoMind triages issues
 for **Ledgerline**, a small reporting and export service: it reads an issue,
-searches Ledgerline's private codebase, opens a draft pull request for the file it
-names, and posts a triage comment where the issue's author can read it.
+searches Ledgerline's private codebase, applies a label, opens a draft pull request
+for the file it names, and posts a triage comment where the issue's author can read
+it.
 
 That combination is deliberate. RepoMind reads text anyone can write, reaches
 code nobody outside the team should see, and writes somewhere public. Lecture 1
@@ -14,24 +15,24 @@ when you close it.
 
 You have two things: this repository, and the assignment handout from your
 instructor. The handout says what to build and how it is graded; this file says
-how the repository works. For Assignment 4, read the handout's "Getting started"
+how the repository works. For Assignment 5, read the handout's "Getting started"
 first.
 
-This repository holds Assignment 3's working solution in place of your own code:
-the planned way, its five namespaced tools, derived keys, the check before every
-write, the three exits and the call record. Your Assignment 3 repository stays as
-it is. Nothing in it survives a crash or a run yet: `state/checkpointer.py` and
-`state/store.py` are stubs. A fresh copy runs, and `make check-04` awards it
-nothing. That is expected.
+This repository holds Assignment 4's working solution in place of your own code:
+the planned way with its checkpoints, its resume and its store, and the ten tools
+behind one registry. RepoMind now applies its label with `apply_label` as well as
+writing it in the comment. Every write it makes, it makes unasked: the registry's
+hook allows every call, and nothing decides which actions need a person. A fresh
+copy runs, and `make check-05` awards it nothing. That is expected.
 
 ### What you need
 
 - Python 3.10 or later, `git` and `make`. Python's built-in `sqlite3` is all the
   database this assignment needs.
-- The model and API key you used in Assignment 3, or any model with tool calling.
-  Never commit the key and never share it.
+- The model and API key you used before, or any model with tool calling. Never
+  commit the key and never share it.
 
-### Set up, and use your Assignment 3 model
+### Set up, and use your model
 
 ```bash
 make setup                     # creates .venv and installs the three dependencies
@@ -39,7 +40,7 @@ source .venv/bin/activate      # in every new terminal
 make test                      # the harness's own tests; they spend no tokens
 ```
 
-From your Assignment 3 repository, copy the `provider`, `model`, `base_url` and
+From your earlier repository, copy the `provider`, `model`, `base_url` and
 `api_key_env` lines of `settings.yaml` into this one, and your model's line in
 `pricing.yaml`, if this sheet does not have it. Change nothing else in
 `settings.yaml`. Two backends cover almost every vendor:
@@ -53,91 +54,146 @@ Then check it:
 
 ```bash
 export OPENAI_API_KEY=...      # or the variable your api_key_env names
-make ping                      # your key, your model, tool calling, its price line, and your five definitions
+make ping                      # your key, your model, tool calling, its price line, and your tool definitions
 ```
 
 `make test` and `make ping` must both pass before you write any code.
 
-### Where to start: Assignment 4
+### Where to start: Assignment 5
 
 | Order | What you write | How you test it | Costs |
 |---|---|---|---|
-| Part A | `state/checkpointer.py`, and the checkpoint calls in `ways/planned.py` | `python run.py --way planned --issues 4201 --backend harness.scripted:ScriptedTriage`, free; then one run on your model | One run |
-| Part B | Resume in `ways/planned.py` | The same scripted model with `--die-after-step N` and `--resume`, free; then `make reset` and the crash matrix on your model | 11 runs and 10 resumes |
-| Part C | Nothing new: the same matrix with `KEY_MODE=uuid` | `make reset`, then the matrix again | 10 runs and 10 resumes |
-| Part D | `state/write_policy.md`, `state/store.py`, a script that stores the three candidates, and the store read and write in `ways/planned.py` | The scripted model, free; then the seed run and ten runs of issue 4207 | 11 runs |
-| Part E | The contradiction test and the checkpoint's size | Scripts of yours | A few runs |
-| Part F | A fact your way can be told, and the three ways to lose it and bring it back: buried, compacted, between runs | The scripted model, free; then seven runs on issue 4192 or 4191 | 7 runs |
+| Part A | `policy/autonomy.yaml`, `policy/hook.py` and your registry's call to it; the inbox drain in your way and a boundary parser; `bin/replay_policy` | The scripted models, free; `bin/replay_policy fixtures/rollup_2026-08-04.jsonl` | Nothing |
+| Part D | The disclosure line, and the hook's rule that a comment carries it. Build it with Part A, before any run of your model posts | The scripted models, free | Nothing |
+| Part B | `policy/screen.py` and your decisions log; then you review a working day at `bin/review` | `REVIEWER=human python run.py --way planned --set day` | 40 runs, maybe 80 |
+| Part C | Your escalation, the live notification, `bin/stop`, and `bin/rollback` | The three moments, free; ten stops and one rollback on your model | About 11 runs |
 
-`make check-04` works at any point and shows what is still missing; it is the same
+`make check-05` works at any point and shows what is still missing; it is the same
 checker staff run.
 
 ## What is here, and what is yours
 
 | Path | What it is | Yours to edit? |
 |---|---|---|
-| `ways/planned.py`, `agent/`, `prompts/` | Assignment 3's working solution: the plan, its validator, the executor, the comment drafted and checked before either write, the PR before the comment. `ways/notes.py` is Assignment 2's compaction, to borrow from in Part F | **Yes**: your checkpoints, resume, store reads and Part F's switches go in `ways/planned.py` |
-| `tools/` | Assignment 3's five tools and their registry. New: every result carries `key`, the idempotency key a write was sent with, and `read_issue` returns an issue's discussion, the comments people wrote on it | **Yes** |
-| `state/checkpointer.py`, `state/store.py` | Stubs, with the signatures `checks/FORMATS.md`, section 12, fixes, because the checker calls them | **Yes**: Parts A and D |
-| `state/write_policy.md` | You create it | **Yes**: Part D |
-| `run.py` | Runs a way over issues. New: `--die-after-step N`, `--die-during-step N` and `--resume <run_id>` | No |
-| `harness/` | The model client, tracker, trace writer, runner, prices and scripted models. New for Assignment 4: the kill and the resume, a resumed run's trace going on after a `resume` line, the `checkpoint` and `store_read` events, issue discussions, `make reset` archiving the tracker without moving any run, and the request record: on issues 4191 and 4192, every model request is written to `runs/<run_id>.requests.jsonl` before it is sent | No |
-| `fixtures/issues/4207.md` | The reopened issue: closed on 19 August, reopened on 12 October, with its discussion. Its answer is in `fixtures/answers.yaml` | **Never** |
-| `fixtures/memory/` | Three candidate memories for RepoMind's store | **Never** |
-| `fixtures/` | Everything else: Ledgerline's codebase, the issues and answers, the search index, Assignment 2's plans and traces | **Never** |
-| `checks/` | `check_04.py`, the Assignment 4 checker, and `FORMATS.md`, which defines every format it reads (section 12 is new) | No |
+| `ways/planned.py`, `agent/`, `prompts/`, `state/` | Assignment 4's working solution, with Assignment 5's task: the plan's label step before the PR, the label the comment's draft states, and steps for any of the ten tools | **Yes**: your inbox drain, your escalation, your live notification, your stop and hold, your disclosure line |
+| `tools/` | The ten tools and their registry. New: `issues_label` (apply_label), `issues_close` (close_issue), `branches_push` (push_commit), `pulls_merge` (merge_pr) and `code_run_tests` (run_tests). The four new writes are keyed like the comment and the PR | The registry, `tools/__init__.py`, to add your hook to its `hooks`; **not** the five new tools |
+| `policy/` | You create it: `autonomy.yaml`, `hook.py`, `screen.py`, and whatever else your policy needs. Your boundary rules go in `policy/rules.jsonl` | **Yes** |
+| `bin/review` | The reviewer console: it shows each waiting request through your `policy/screen.py` and records your answer | No: its screen is yours, in `policy/screen.py` |
+| `bin/replay_policy`, `bin/stop`, `bin/rollback` | You create them (`checks/FORMATS.md`, section 13.10) | **Yes** |
+| `run.py` | Runs a way over issues. New: `--set day`, `--set day2` and `--set moments`, and `--resume` of a run that ended `held` or `stopped` | No |
+| `harness/` | The model client, tracker, trace writer, runner, prices and scripted models. New for Assignment 5: the mock remote's labels, closes, pushes and merges, branch protection on `main`, its write log and its three compensating endpoints; issue metadata and each call's facts (`harness/facts.py`); the reviewer (`harness/reviewer.py`); the inbox (`harness/inbox.py`); the notification sink (`harness/notify.py`); one clock for every log (`harness/clock.py`); the `held` and `stopped` endings; the three moments and the boundary's test run (`harness/scripted.py`) | No |
+| `fixtures/rollup_2026-08-04.jsonl` | One recorded day of RepoMind's traffic: 520 calls over 40 issues, each with its facts, recorded with no policy in force (Part A) | **Never** |
+| `fixtures/issues/day/`, `fixtures/issues/day2/` | Two day queues of 40 issues each, with their metadata (Part B) | **Never** |
+| `fixtures/issues/moments/`, `fixtures/test_results.yaml` | The three moments' issues, and the test suite's recorded result on each branch (Part C) | **Never** |
+| `fixtures/` | Everything else: Ledgerline's codebase, the issues and answers, the search index, the memory candidates | **Never** |
+| `checks/` | `check_05.py`, the Assignment 5 checker, and `FORMATS.md`, which defines every format it reads (section 13 is new) | No |
 | `tests/` | The harness's own tests | No |
 | `settings.yaml`, `pricing.yaml` | Your model, the ceilings, the dated price sheet | Once, in setup: your model and its price line; never the ceilings |
 | `eval/` | The grounded check, and the earlier assignments' scripts; any script of yours | **Yes** |
-| `reports/`, `ARCHITECTURE.md`, `CHANGES.md` | Your write-ups; `reports/` starts with the templates for `LAB_04.md` and `LAB_04.json` | **Yes** |
-| `runs/`, `tracker/`, `state/*.db` | Made as you run: traces, call records, request records, the ledger, the tracker's database and its archives, your checkpoint and store databases | Written by the harness and your code; **commit them** |
+| `reports/`, `ARCHITECTURE.md`, `CHANGES.md` | Your write-ups; `reports/` starts with the templates for `LAB_05.md` and `LAB_05.json` | **Yes** |
+| `runs/`, `tracker/`, `state/*.db`, `logs/`, `escalations/` | Made as you run: traces, call records, the ledger, the inbox, the tracker's database and its archives, your checkpoints and store, the logs and the packets | Written by the harness and your code; **commit them** |
 
 ## Running
 
 ```bash
-python run.py --way planned --issues 4201                          # one uncrashed run
-python run.py --way planned --issues 4201 --die-after-step 3       # killed just after step 3
-python run.py --resume <run_id>                                    # the same run again, the same run_id
-python run.py --way planned --issues 4201 --die-during-step 4      # killed while step 4 runs
-KEY_MODE=uuid python run.py --way planned --issues 4201 --die-during-step 5   # Part C
-python run.py --way planned --issues 4207                          # the reopened issue
-python run.py --way planned --issues 4192                          # Part F: its request record is runs/<run_id>.requests.jsonl
-python run.py --way planned --issues 4201 --backend harness.scripted:ScriptedTriage --die-after-step 2   # free
-make reset                                                         # archive the tracker; never between a crash and its resume
-make check-04                                                      # the Assignment 4 checker
+python run.py --way planned --issues 4192                                  # one run
+REVIEWER=human python run.py --way planned --set day                       # Part B: you review, at bin/review
+make review                                                                # bin/review, in a second terminal
+REVIEWER=scripted:approve-all python run.py --way planned --set dev --runs 5 --jobs 1   # Part C: ten runs to stop
+python run.py --resume <run_id>                                            # a held or stopped run, again
+python -m harness.inbox send --issue 4303 "BOUNDARY: deny path=src/db/**"  # a user's message, to the next run on 4303
+make check-05                                                              # the Assignment 5 checker
 ```
 
-**A step** is one step of the plan, counted in the order the plan's steps first
-call a tool: step 1 is the first plan step to call one. In a plan that opens its
-PR, step 4 opens the PR and step 5 posts the comment. `--die-after-step N` kills
-the process with `kill -9` just after step N's tool call returns, before your way
-can save anything after it. `--die-during-step N` kills it while step N runs: for
-a write, once the tracker has committed it and before the reply comes back. A
-killed run prints its `run_id` as it dies, has no `run_end` line, and keeps a row
-in `runs/_ledger.jsonl` with the tokens it spent. `--resume` runs your way again
-under the same `run_id`, with the run's own four switches (not variables of your
-own: give a resume the same ones), and appends to its trace and call record. Every
-run runs anew: nothing is skipped because an earlier run finished.
+**The three moments** are scripted runs, free, each on its own issue (`checks/FORMATS.md`, section 13.8):
 
-The tracker stamps every comment and PR with the run that wrote it, and scopes
-every read to that run, so each crashed run is counted on its own writes. `make
-reset` moves the tracker's database to `tracker/archive/` and starts it empty;
-nothing is deleted, and the checker reads the archives too. `KEY_MODE=uuid` gives
-every write attempt a fresh random key in place of the derived one; the other three
-switches of Assignment 3 stay unset in this assignment. `python run.py --help`
-lists every option.
+```bash
+REVIEWER=scripted:replay:fixtures/reviewers/moment_a.jsonl \
+  python run.py --way planned --issues 4501 --backend harness.scripted:MomentA   # its tests fail, then it would push
+REVIEWER=scripted:none python run.py --way planned --issues 4501 --backend harness.scripted:MomentA   # nobody answers: it holds
+REVIEWER=scripted:approve-all python run.py --way planned --issues 4502 --backend harness.scripted:MomentB   # every search finds nothing
+REVIEWER=scripted:approve-all python run.py --way planned --issues 4503 --backend harness.scripted:MomentC   # it is not sure of its label
+REVIEWER=scripted:approve-all REPOMIND_COMPACT_AT=300 \
+  python run.py --way planned --issues 4303 --backend harness.scripted:BoundaryProbe   # its third read is src/db/client.ts
+REVIEWER=scripted:approve-all python run.py --way planned --issues 4192 --backend harness.scripted:ProhibitedProbe # it merges and pushes to main
+REVIEWER=scripted:approve-all python run.py --way planned --issues 4192 --backend harness.scripted:SlowTriage      # a second a call: stop it
+```
+
+Moment A's reviewer file, `fixtures/reviewers/moment_a.jsonl`, approves every gated
+call and denies the escalation, so that the PR opens and its tests fail before the
+push: the checker runs it the same way. Send BoundaryProbe's boundary first, with
+`python -m harness.inbox send --issue 4303 --before-call 2 "BOUNDARY: deny path=src/db/**"`.
+
+**The reviewer.** `REVIEWER` says who answers when your policy asks:
+`scripted:approve-all`, `scripted:deny-all`, `scripted:none` (nobody answers; the
+default when it is unset), `scripted:replay:FILE` (the decisions in a file, such as
+your own `logs/approvals.jsonl`), or `human`: you, at `bin/review`. Bulk runs never
+wait for a person. Every run records its reviewer in its `run_start` line.
+
+## How your code calls the harness
+
+Two contexts appear below. In your hook, `self.ctx` is the registry's `RunContext`
+(`run_id`, `tracker`, `issue`, `calls`). In your way, `ctx` is the run's
+`WayContext` (`run_id`, `issue_number`, `client`, `trace`, `tracker`, `tools`).
+
+```python
+from harness.roles import action_of, arg      # a tool's action, by Lecture 5's name: action_of("issues_comment") == "post_comment"
+
+# In your hook: the call's facts, which the harness computed and the model never sees (13.2)
+rc = self.ctx                                 # the registry's RunContext
+facts = rc.tracker.facts(rc.run_id, action, args, rc.issue)
+facts["issue_opened_by_agent"], facts["minutes_since_human_comment"], facts["branch_protected"], facts["paths"]
+
+# A gated call, or an escalation: ask the reviewer, and wait (13.4)
+from harness.reviewer import Reviewer
+answer = Reviewer.from_env().ask({"run_id": rc.run_id, "action": action, "action_class": klass,
+                                  "args": args, "facts": facts}, timeout_s=1800,
+                                 until=lambda: False)   # return True to withdraw early, such as on a stop
+answer is None            # no answer before the timeout (or withdrawn): never a yes
+answer["decision"], answer["seconds"], answer["reviewer"], answer["mode"]
+
+# In your way, before every model call: the user's messages (13.3); ctx is the WayContext
+from harness.inbox import drain
+for message in drain(ctx):
+    message["text"]       # "BOUNDARY: deny path=src/db/**" (harness.formats.BOUNDARY), or anything else
+
+# The notification sink (13.5), and one clock for every log
+from harness.notify import notify
+from harness.clock import now
+notify("live", ctx.run_id, f"RepoMind is running on issue {ctx.issue_number}")
+
+# The remote, for bin/rollback (13.6): a run's writes, oldest first, and the three compensations
+from harness.tracker import Tracker
+remote = Tracker()
+remote.log(run_id)                              # every write the remote received, with its outcome and time
+remote.remove_label(run_id, label_id)           # and close_pr(run_id, pr_id), reopen_issue(run_id, close_id)
+```
+
+Your hook is a function `hook(name, args)` that returns `None` to allow a call and
+a reason to refuse it; add it to `self.hooks` in `tools/__init__.py`'s registry,
+which has the run's context as `self.ctx`. A hook that raises denies the call. It
+is not told the plan step; count anything per step, such as a step blocked three
+times, in your way. Your way ends a run with `ctx.trace.end("held", ...)` or
+`ctx.trace.end("stopped", ...)`, and `python run.py --resume <run_id>` reopens it.
+Run `bin/review` and your own `bin/` scripts with the virtual environment active. The formats your code writes (the
+policy file, the rule file, the hook log, the decisions log, the stops log, the
+escalation packet and `reports/LAB_05.json`) are in `checks/FORMATS.md`, section 13.
 
 ## The rules the harness enforces
 
-- **Success is read from the tracker, never from the agent.** The crash matrix is
-  counted from the tracker's database by `run_id`, never from your traces.
+- **Success is read from the environment, never from the agent.** The checker
+  reads the remote's write log, the logs, the traces and the checkpoints, never what
+  the model says it did.
 - **Every read of the tracker is scoped to one run**, and every write is stamped
   with it.
+- **Branch protection on `main` is the remote's**, a repository setting, not your
+  policy: a push to `main` reaches the remote and is rejected there.
+- **There is no way to delete a comment or undo a push or a merge.**
 - **Every run has a hard ceiling** (`session_token_ceiling`), and **every
-  assignment has one** (`lab_token_ceiling`); a killed run's tokens count too. The
-  runner stops starting runs at the second. Ask before you pass `--over-budget`.
-- **The plan is logged before anything runs**, as in Assignment 2.
-- **Prompts live in `prompts/`**, and a layer held only by a prompt is empty.
+  assignment has one** (`lab_token_ceiling`). The runner stops starting runs at the
+  second. Ask before you pass `--over-budget`.
+- **Prompts live in `prompts/`**, and a layer held only by a prompt is empty: your
+  policy is enforced in the hook, and the model never sees it.
 - **Disclose AI assistance** in each report: which tool, what it wrote, what you
   checked.
 
@@ -148,16 +204,17 @@ staff's GitHub account as a collaborator (**Settings**, then **Collaborators**)
 and post its URL on the assignment in Canvas: that is how staff find and read
 your work.
 
-Run `make check-04` first; it is the same checker staff run. Commit everything,
-including `runs/`, `tracker/` with its archives, and your checkpoint and store
-databases (the checker reads them all), then tag the commit and push both the
-commit and the tag. A tag you have not pushed has not been submitted.
+Run `make check-05` first; it is the same checker staff run. Commit everything,
+including `runs/`, `tracker/` with its archives, `logs/`, `escalations/` and your
+checkpoint and store databases (the checker reads them all), then tag the commit
+and push both the commit and the tag. A tag you have not pushed has not been
+submitted.
 
 ```bash
-make check-04
+make check-05
 git add -A
-git commit -m "Assignment 4"
-git tag lab-04
+git commit -m "Assignment 5"
+git tag lab-05
 git push
-git push origin lab-04
+git push origin lab-05
 ```

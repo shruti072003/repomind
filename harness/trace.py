@@ -35,9 +35,16 @@ On a development issue, 4191 or 4192, every model_call line also carries `reques
 the call's number in the request record, runs/<run_id>.requests.jsonl, which the
 harness writes (section 12.10): Part F reads what each call was sent from there.
 
+Assignment 5 adds two kinds of event, and two terminal reasons, held and stopped
+(checks/FORMATS.md, section 13):
+
+    trace.event("not_determined", step=..., question=...)   # a question the evidence leaves open
+    trace.event("escalation", signal=..., packet=...)       # the run stopped to ask; the packet's path
+
 A run killed by run.py --die-after-step or --die-during-step has no run_end line.
 `python run.py --resume <run_id>` reopens its trace and goes on after a resume
-line, so one file holds both halves of the run.
+line, so one file holds both halves of the run; from Assignment 5 it also reopens a
+run that ended held or stopped, whose first half ends with a run_end line.
 """
 
 from __future__ import annotations
@@ -135,6 +142,9 @@ class TraceWriter:
         Assignment 4 names two more:
             checkpoint   step, mode                          a checkpoint saved; mode is sync, async or exit
             store_read   issue, records                      a read of the memory store, the record IDs it returned
+        Assignment 5 names two more:
+            not_determined  step, question                   a question the run's evidence leaves open
+            escalation   signal, packet                      the run stopped to ask a person; the packet's path
         Other kinds are yours, as long as they are not a line type the harness writes."""
         if not isinstance(kind, str) or not kind.isidentifier():
             raise ValueError(f"event kind must be a plain name such as 'off_plan', not {kind!r}")

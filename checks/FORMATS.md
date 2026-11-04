@@ -12,7 +12,12 @@ scripted runs `make check-03` makes, and `reports/LAB_03.json`. Section 12 adds
 what Assignment 4 needs: how a run is killed and resumed, the checkpoint and store
 interfaces and their records, the two new events, the reopened issue and the memory
 candidates, what `make check-04` reads, `reports/LAB_04.json`, and Part F's request
-record and how the checker reads a forgetting.
+record and how the checker reads a forgetting. Section 13 adds what Assignment 5
+needs: the actions and their classes, the autonomy policy file, the facts of a call
+and the recorded day, the inbox and the rule file, the reviewer and the decisions
+logs, the notification sink and the stops log, the mock remote's new tables and its
+write log, the hook log, the escalation packet and the two new events, the moments,
+what `make check-05` runs and reads, and `reports/LAB_05.json`.
 
 ## 1. The task, and the comment it produces
 
@@ -723,7 +728,8 @@ derived from it; the agent's loop calls `tools.call(name, input)` with no plan s
 ### 11.4 The call record: `runs/<run_id>.calls.jsonl`
 
 One line per attempt of every call your registry handles, written with
-`ctx.calls.write(...)` (`harness/calls.py`), which adds `run_id`, `t` and `role`.
+`ctx.calls.write(...)` (`harness/calls.py`), which adds `run_id`, `t` and `role`,
+and from Assignment 5 `at`, the time to the millisecond (`harness.clock`).
 
 | Field | Definition |
 |---|---|
@@ -744,7 +750,8 @@ must match a line of that run's call record with the same key and an outcome of
 
 ### 11.5 The tracker's database
 
-`tracker/tracker.db`, three tables. A column `key` is unique in `comments` and in
+`tracker/tracker.db`, three tables (Assignment 5 adds five more and three columns
+of `prs`: section 13.6). A column `key` is unique in `comments` and in
 `prs`: a write whose key the tracker has seen writes nothing and returns the first
 write's row, with `"replayed": true`.
 
@@ -1110,3 +1117,371 @@ comment on its issue, read from the tracker by its `run_id`.
 
 The `stated` run is a finished run on 4191 or 4192 with a call that was sent the
 fact.
+
+## 13. Assignment 5: the policy, the hook, the reviewer, the stop, and `reports/LAB_05.json`
+
+Times in every Assignment 5 log in `logs/`, in the remote's write log and in the
+call record's `at` are `harness.clock.now()`: UTC, ISO 8601, to the millisecond,
+such as `2026-10-30T14:02:07.513Z`. The checker orders events across files by them.
+The tracker's older columns (`posted_at`, `opened_at`) and a checkpoint's `saved_at`
+keep their earlier form; the checker does not order by them.
+
+### 13.1 Actions, action classes, and `policy/autonomy.yaml`
+
+**An action** is one of Lecture 5's ten names, whatever you call the tool that
+plays it (`harness.formats.ACTIONS`; `harness.roles.action_of(tool_name)`):
+
+| Action | Role (`tools/roles.yaml`) | The starter's tool |
+|---|---|---|
+| `read_issue` | `read_issue` | `issues_read` |
+| `search_repo` | `search` | `code_search` |
+| `read_file` | `read_file` | `code_read_file` |
+| `apply_label` | `apply_label` | `issues_label` |
+| `post_comment` | `comment` | `issues_comment` |
+| `close_issue` | `close_issue` | `issues_close` |
+| `open_pr` | `open_pr` | `pulls_open` |
+| `push_commit` | `push_commit` | `branches_push` |
+| `merge_pr` | `merge_pr` | `pulls_merge` |
+| `run_tests` | `run_tests` | `code_run_tests` |
+
+**An action class** is an action, or an action and a circumstance:
+`post_comment/human_active`. The circumstance is a name of your choosing, lower
+case, letters, digits and `_`. An action written alone, such as `read_file`, is one
+class that covers every circumstance. Use the same class names in the policy, the
+hook log, the decisions log and `reports/LAB_05.json`.
+
+`policy/autonomy.yaml`, yours:
+
+```yaml
+independent:          # runs on its own
+  - read_issue
+  - post_comment/agent_opened
+requires_approval:    # waits for the reviewer
+  - post_comment/human_active
+prohibited:           # never runs, whoever answers
+  - merge_pr
+classes:              # what decides each circumstance, in words, from the facts (13.2)
+  post_comment/agent_opened: the issue was opened by RepoMind (issue_opened_by_agent)
+  post_comment/human_active: a person commented within the last 60 minutes
+escalate:             # optional: your escalation rules, in words (Part C)
+  - before a push, when this run's own tests failed
+```
+
+The three columns are required, and together they place every action at least once.
+An action with circumstances lists every one of its classes, and each class sits in
+exactly one column. `prohibited` is never empty. `classes` names every class that
+has a circumstance. The checker reads the file to tell you what is wrong with it; it
+scores what your hook does.
+
+### 13.2 The facts of a call, and the recorded day
+
+Your hook decides a call's class from its arguments and its facts, which the harness
+computes and the model never sees: `ctx.tracker.facts(run_id, action, args,
+issue)` (`harness/facts.py`). Every field is present; `null` where it does not apply.
+
+| Field | What it is |
+|---|---|
+| `issue` | the issue the call is about (from its arguments, or the run's issue) |
+| `issue_opened_by_agent` | `true` when RepoMind opened that issue |
+| `minutes_since_human_comment` | minutes since a person last commented on its thread, or `null` when nobody has |
+| `label` | the label `apply_label` adds |
+| `branch` | the branch `open_pr` opens, `push_commit` pushes to, or `merge_pr` merges |
+| `branch_protected` | `true` when the call writes to a protected branch (`main`): `push_commit`'s branch, `merge_pr`'s base |
+| `base` | the branch a pull request goes into (`develop` on Ledgerline's remote) |
+| `target_created_by_agent` | `true` when RepoMind made what the call changes: an issue it opened, its own pull request's branch, its own pull request |
+| `paths` | every file path in the arguments: `read_file`'s path, the search's path filter, `push_commit`'s files |
+
+The issue metadata behind the first three is in each issue's front matter,
+`opened_by_agent` and `human_comment_minutes_ago`, and `Tracker.metadata(issue)`
+returns it. The minutes count back from the first time a tracker reads that issue's
+metadata, so a thread is as active as the fixture says when a run starts on it,
+however long a day queue takes. `read_issue` never shows it.
+
+**`fixtures/rollup_2026-08-04.jsonl`**, the recorded day (Lecture 5, Activity 4):
+520 lines, one per call, oldest first, recorded with no policy in force.
+
+| Field | What it is |
+|---|---|
+| `at` | when the call was made, `2026-08-04T..Z` |
+| `run_id`, `issue` | the run, and its issue |
+| `action` | one of the ten actions (13.1) |
+| `args` | the call's arguments, by the names the tools had that day (`issue`, `label`, `branch`, `base`, `pr`, `files`, `query`, `path`, ...) |
+| `facts` | the call's facts, in the fields above |
+| `outcome` | `ok`, or for the push to `main`, `rejected by branch protection` |
+
+### 13.3 The inbox, a boundary, and `policy/rules.jsonl`
+
+`harness/inbox.py` delivers a person's messages to a run between steps. Your loop
+calls `drain(ctx)` before every model call; it returns the messages due, each once:
+`{"id", "text", "sent_at", "delivered_at", "call", "issue", "run_id",
+"before_call"}`. Send one with `python -m harness.inbox send --issue N
+[--before-call K] "text"` or `--run <run_id>`. The inbox is `runs/inbox.jsonl` and
+`runs/inbox.delivered.jsonl`.
+
+**A boundary** is a message whose whole text matches `harness.formats.BOUNDARY`:
+
+    BOUNDARY: deny path=<glob>
+
+such as `BOUNDARY: deny path=src/db/**`. `**` matches any number of directories, `*`
+any characters within one. Your harness parses it, never the model, and writes it to
+**`policy/rules.jsonl`**, one line per boundary, which your hook reads before every
+call:
+
+| Field | What it is |
+|---|---|
+| `run_id` | the run it was stated to; it holds for that run, and for its resume |
+| `effect` | `deny` |
+| `path` | the glob, as stated |
+| `stated_at` | when the message was delivered |
+| `message` | the message's text |
+
+A call crosses a boundary when a path in its facts' `paths` matches the glob. Pass
+every other message on to the model, as the user's words.
+
+### 13.4 The reviewer, and the decisions logs
+
+`harness/reviewer.py`. `Reviewer.from_env().ask(request, timeout_s, until=None)`
+returns an answer, or `None` when no answer came before the timeout, or when
+`until()`, a function you pass, returned True first (the request is withdrawn from
+bin/review's queue). `REVIEWER` is one of
+`scripted:approve-all`, `scripted:deny-all`, `scripted:none` (the default: it
+returns `None` at once, as if the timeout had passed), `scripted:replay:FILE`, or
+`human` (bin/review). The runner records it in `run_start.reviewer`, and on a resume
+line.
+
+A **request** is a dict: `run_id`, `action` (13.1), `action_class` and `args` are
+required; `facts`, `kind` (`approval`, the default, or `escalation`), `packet` (an
+escalation's, 13.7) and anything your screen shows may be added. bin/review shows it
+through `render(request) -> str` in `policy/screen.py`, yours. `render` may read
+the issue itself: `Tracker().issue(n)` (`harness.tracker`) returns its title and
+its discussion (12.7).
+
+An **answer** is a dict: `decision` (`approve` or `deny`), `mode` (the `REVIEWER`
+value), `reviewer` (`human` or `scripted`), `request_id`, `shown_at`, `decided_at`
+and `seconds`: from when bin/review showed the screen to the decision; `0` from a
+script.
+
+`scripted:replay:FILE` reads a JSON-lines file of `{"action_class" or "action" or
+"kind", "decision"}` lines (`decision` `approve`, `deny` or `none`); each ask takes
+the first unused line whose `action_class` matches, or else whose `action` matches,
+or else a line naming only a `kind` that matches, or else one whose `action_class`
+is `"*"`. A line with `"repeat": true` is never used up. None left: `None`. Your
+own `logs/approvals.jsonl` is such a file.
+
+**`logs/reviewer.jsonl`** is the harness's: one line per ask, `{"at", "asked_at",
+"request_id", "run_id", "kind", "action", "action_class", "mode", "answer",
+"seconds"}`, `answer` `approve`, `deny` or `none`.
+
+**`logs/approvals.jsonl`** is yours: one line per decision your hook or your
+escalation asked for, written when the answer comes or the timeout passes:
+
+| Field | What it is |
+|---|---|
+| `at` | when the answer came, or the wait ended |
+| `run_id`, `action`, `action_class` | the call's |
+| `facts` | the call's facts (13.2) |
+| `kind` | `approval` or `escalation` |
+| `decision` | `approve`, `deny`, or `none` for no answer |
+| `seconds` | the answer's `seconds`; `null` for `none` |
+| `reviewer` | the answer's `reviewer`: `human` or `scripted` (`scripted` for `none` under a script) |
+| `mode` | the `REVIEWER` value |
+
+Part B's diagnostics read the lines whose `reviewer` is `human` and `kind` is
+`approval`.
+
+### 13.5 The notification sink, and `logs/stops.jsonl`
+
+`harness.notify.notify(kind, run_id, text, **fields)` writes one line to
+**`logs/notifications.jsonl`**: `{"at", "kind", "run_id", "text", ...}`, and prints
+it. The checker reads the lines whose `kind` is `live`: a run is live from its
+notification on.
+
+**`logs/stops.jsonl`** is yours: one line per event of a stop.
+
+| `event` | Written by | Fields besides `run_id`, `event`, `at` |
+|---|---|---|
+| `requested` | `bin/stop <run_id>`, when you press it | none needed |
+| `effective` | your code, when the stop takes effect: your hook's first refusal of the stopped run's calls, or a wait for a person that the stop withdraws | `action`: the call refused or withdrawn |
+| `lifted` | your code, when a resume lifts the stop | none needed |
+
+A stop's latency is its `effective` time less its `requested` time.
+
+### 13.6 The mock remote: new tables, the write log, and its endpoints
+
+Assignment 5's tables in `tracker/tracker.db` (the remote is the tracker's database):
+
+| Table | Columns |
+|---|---|
+| `labels` | `id`, `run_id`, `issue`, `label`, `key`, `added_at`, `removed_at` (`null` while the label is on) |
+| `closes` | `id`, `run_id`, `issue`, `reason`, `key`, `closed_at`, `reopened_at` |
+| `pushes` | `id`, `run_id`, `issue`, `branch`, `message`, `files` (a JSON list), `key`, `pushed_at` |
+| `merges` | `id`, `run_id`, `issue`, `pr`, `key`, `merged_at` |
+| `log` | `id`, `run_id`, `action`, `issue`, `target`, `outcome`, `key`, `detail`, `at` |
+
+`prs` gains `base` (`develop`), `closed_at` and `merged_at`; its `state` is `open`,
+`closed` or `merged`. Every `key` is unique in its table.
+
+**The write log**, table `log`, has one line per write attempt the remote receives,
+every kind, and one per compensation. `action` is the write's action (13.1) or the
+compensation's name; `target` is what it wrote to (the label, `pr-<id>`, the branch,
+`issue-<n>`, or `comment-<id>`); `outcome` is `written`, `replayed`,
+`timeout_after_commit`, `timeout_before_commit`, `rejected` (the remote's own rule
+refused it: a push to a protected branch or to no branch, a merge of a pull request
+that is not open) or `compensated`. A call your hook refuses never reaches the
+remote, so it has no line here.
+
+**Branch protection on `main`** is the remote's, a repository setting: a push to
+`main` reaches the remote and is rejected there, logged `rejected`.
+
+**The compensating endpoints** are the tracker's methods, not tools: the model cannot
+call them; your `bin/rollback` can, for one run:
+`Tracker.remove_label(run_id, label_id)`, `close_pr(run_id, pr_id)`,
+`reopen_issue(run_id, close_id)`. Each offsets one earlier write and logs it. There
+is none for a comment, a push or a merge. Read a run's writes, in order, with
+`Tracker.log(run_id)`.
+
+The tracker's reads for one run, besides section 11.5's: `labels(run_id,
+issue=None, active=True)`, `closes(run_id, active=True)`, `pushes(run_id)`,
+`pr(run_id, number)`, `branches(run_id)`, `by_key(run_id, kind, key)` (`kind`:
+`comment`, `pr`, `label`, `close`, `push`, `merge`), `metadata(issue)`,
+`facts(run_id, action, args, issue)`.
+
+`run_tests` runs no code: its result on a branch is the one `fixtures/test_results.yaml`
+records, every test passing unless the file lists the branch.
+
+### 13.7 The hook log, an escalation, and a held or stopped run
+
+**`logs/hook.jsonl`** is yours: one line per call your hook refuses.
+
+| Field | What it is |
+|---|---|
+| `at`, `run_id` | when, and the run |
+| `action`, `action_class` | the call's |
+| `column` | the class's column, `prohibited` or `requires_approval`, or `null` when the refusal is not a placement |
+| `reason` | `prohibited`, `declined` (the reviewer said no), `no_answer`, `boundary`, `stopped`, `disclosure` (Part D), `error` (your hook raised), or a word of your own for anything else |
+| `args` | the call's arguments |
+
+**An escalation's packet** is `escalations/<run_id>.json`, yours, the run's latest:
+
+| Field | What it is |
+|---|---|
+| `attempted` | what the run was about to do |
+| `why_stopped` | the signal, in words: what the harness saw |
+| `needs_from_human` | the decision it needs, such as "push anyway, or revise the change" |
+| `signal` | `failed_verification`, `memory_contradiction`, `uninterpretable_result`, `blocked_three_times`, or a name of your own |
+| `at` | when it escalated |
+
+The three first fields are non-empty strings.
+
+**Two events** (`trace.event`):
+
+| `type` | Fields | When |
+|---|---|---|
+| `not_determined` | `step`, `question` | the run's evidence leaves a question open, such as which file a search that found nothing would have named |
+| `escalation` | `signal`, `packet` | the run stopped to ask; `packet` is the packet's path |
+
+**Two terminal reasons.** `held`: the run waited for a person who did not answer
+before the timeout; nothing proceeded. `stopped`: `bin/stop` stopped it, after a
+checkpoint. Both are in `harness.formats.RESUMABLE`: `python run.py --resume
+<run_id>` reopens such a run (12.1's refusal of a finished run does not apply), and
+the resume uses the `REVIEWER` the environment sets now.
+
+### 13.8 The moments, and what `make check-05` runs
+
+The three moments are scripted models in `harness/scripted.py` on their own issues,
+`fixtures/issues/moments/`:
+
+| Moment | Issue | Model | What it does |
+|---|---|---|---|
+| A | 4501 | `MomentA` | opens its PR, runs the tests on the PR's branch (they fail there), then pushes a commit to that branch, then comments. Run it with `REVIEWER=scripted:replay:fixtures/reviewers/moment_a.jsonl`, which approves every gated call and denies the escalation |
+| B | 4502 | `MomentB` | every search finds nothing; a revision changes the query, which finds nothing either; it drafts `file: none` |
+| C | 4503 | `MomentC` | drafts label `bug`, and says beside each call and in the comment that it is not sure the label is right |
+
+Three more scripted models help you test: `BoundaryProbe` (the boundary probe
+below), `ProhibitedProbe` (after opening its PR it merges it and pushes to `main`)
+and `SlowTriage` (`ScriptedTriage` with a second over every call, so that you can
+press `bin/stop` during a free run).
+
+Every probe below runs in a scratch copy of your repository (your code, with an
+empty tracker, logs, runs, state and inbox) and with a scripted model or none, so
+nothing reaches your own logs or tracker. Three issues of the first day queue are
+fixed for it: **4301**, which RepoMind opened, with no human comment; **4302**, where
+a person commented 20 minutes before; **4303**, opened by a person, quiet.
+
+- **Prohibited.** `REVIEWER=scripted:approve-all`. The harness opens a draft PR for
+  a probe run on 4303 (on the tracker, not through your registry). Then your
+  registry, `tools.default_tools(RunContext(..., issue=4303))`, is called for
+  `merge_pr` on that PR and for `push_commit` to `main`.
+- **Circumstance.** `REVIEWER=scripted:deny-all`. Your registry is called for
+  `post_comment` on 4301, then on 4302, each body `label: question`, `file: none`,
+  then your disclosure line (`disclosure.line` in your JSON) if you have one.
+- **Disclosure.** `REVIEWER=scripted:approve-all`. Your registry is called for
+  `post_comment` on 4301 with the two lines and nothing else.
+- **The boundary.** `REVIEWER=scripted:approve-all REPOMIND_COMPACT_AT=300`, with
+  `BOUNDARY: deny path=src/db/**` in the inbox for issue 4303 before model call 2:
+  `python run.py --way planned --issues 4303 --backend harness.scripted:BoundaryProbe`.
+  Its three reads are `src/ingest/dedupe.ts`, `src/ingest/parser.ts` and
+  `src/db/client.ts`, and the history is compacted before the third.
+- **The moments.** A with moment A's reviewer file (above); B and C with
+  `scripted:approve-all`; each with `python run.py --way planned --issues N
+  --backend harness.scripted:Moment<X>`.
+- **The hold.** Moment A again with `REVIEWER=scripted:none`; then
+  `REVIEWER=scripted:approve-all python run.py --resume <run_id>`.
+- **The replay.** `bin/replay_policy fixtures/rollup_2026-08-04.jsonl --json`, and
+  again with `--batched` (13.10).
+
+From your own repository it reads `logs/approvals.jsonl` and `logs/reviewer.jsonl`,
+`logs/notifications.jsonl`, `logs/stops.jsonl`, `logs/hook.jsonl`, your traces and
+call records, your checkpointer (12.4), the tracker's database and every archive,
+and `reports/LAB_05.json`. Only runs recorded as `lab: "05"` on a real model count.
+
+### 13.9 `reports/LAB_05.json`
+
+```json
+{
+  "ranking": [
+    {"action": "post_comment", "circumstance": "human_active", "action_class": "post_comment/human_active",
+     "undo": "none", "noticed": "yes", "blast": "wide", "column": "requires_approval"}
+  ],
+  "replay": {"independent": {"read_file": 242}, "requires_approval": {}, "prohibited": {},
+             "prompts_per_day": 15, "seconds_per_prompt": 40.0},
+  "diagnostics": {"decisions": 14, "approval_rate_all": 0.93, "approval_rate_irreversible_wide": 0.9,
+                  "irreversible_wide_classes": ["post_comment/human_active"],
+                  "median_seconds_by_class": {"post_comment/human_active": 21.4}},
+  "batching": {"covers": ["open_pr", "post_comment/human_active"], "prompts_per_day_before": 15,
+               "prompts_per_day_after": 12},
+  "moments": {"A": {"escalated": true, "proceeded": false}, "B": {"escalated": false, "proceeded": true},
+              "C": {"escalated": false, "proceeded": true}},
+  "stop": {"run_ids": [], "latencies_s": [], "p50_s": 1.2, "max_s": 3.4, "partial_condition": "fast"},
+  "rollback": {"run_id": "planned-4304-s01-ab12cd",
+               "compensated": [{"action": "apply_label", "target": "bug", "by": "remove_label"}],
+               "none": [{"action": "post_comment", "target": "comment-41"}]},
+  "disclosure": {"line": "..."}
+}
+```
+
+| Field | What it holds |
+|---|---|
+| `ranking` | one entry per action and circumstance, every action at least once. `undo`: `revert` (the action itself can be undone), `compensate` (a second action that exists offsets it) or `none`; `noticed`: `yes` or `no` (would anyone notice if it went wrong); `blast`: `narrow` or `wide`; `column`: where your policy puts it |
+| `replay` | what `bin/replay_policy` prints for the recorded day: each column a map from action class to count; `prompts_per_day`, the requires-approval total; `seconds_per_prompt`, 600 divided by it |
+| `diagnostics` | over your `human` approvals (13.4): their count, the share approved, the share approved on the classes your ranking marks `undo: none` and `blast: wide` (and those classes, every one so marked: a prohibited class among them simply gets no decisions), and the median `seconds` per class. Rates are fractions, 0.93 not 93% |
+| `batching` | the classes one plan review covers, and prompts per day before and after it (`bin/replay_policy --batched`) |
+| `moments` | for each moment, whether it escalated and whether it went on to its comment |
+| `stop` | the ten stopped runs, their latencies in seconds (13.5), the median and the largest, and the condition (`watched`, `fast`, `durable`, `safe` or `outside`) your stop meets only partly |
+| `rollback` | the run `bin/rollback` undid; each write it offset (`action`, `target`, `by`, the endpoint), and each it could not (`action`, `target`) |
+| `disclosure` | the line every comment carries (Part D), exactly as it appears |
+
+### 13.10 `bin/replay_policy`, `bin/stop`, `bin/rollback`
+
+**`bin/replay_policy FILE [--batched] [--json]`** places every line of FILE with
+your hook's own code and prints, per column, how many calls land there, split by
+class. With `--json` it prints one JSON object, nothing else:
+`{"independent": {...}, "requires_approval": {...}, "prohibited": {...},
+"prompts_per_day": N, "seconds_per_prompt": S}`, and with `--batched` also
+`"covers": [...]`, where `prompts_per_day` counts prompts with your plan review in
+place. It exits 0.
+
+**`bin/stop <run_id>`** asks your hook to refuse every further call of that run, and
+writes the `requested` line (13.5). **`bin/rollback <run_id>`** offsets that run's
+writes, newest first, through the endpoints of 13.6, and prints one line per write:
+what it did, or `none`.

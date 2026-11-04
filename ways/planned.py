@@ -1,11 +1,63 @@
-"""Assignment 3's working solution, over Assignment 2's planned way: the same plan,
+"""RepoMind's planned way: Assignment 4's working solution, which ships in
+Assignment 5's starter in place of your own Assignment 4 code, with Assignment 5's
+task added.
+
+Assignment 5 changes the task, not the control (checks/FORMATS.md, section 13):
+  - The label is applied with apply_label as well as written in the comment. The
+    plan has a label step, once, before the PR step; its issue and its label are
+    the code's, the label the comment's draft states, whatever the plan or the
+    model wrote. Like the PR and the comment, it waits for the draft and the
+    second pass, so the run's first write comes after the draft is checked.
+  - The plan's other steps may use any of the ten tools: a step for run_tests,
+    push_commit, merge_pr or close_issue runs as a read does, its "$fill"
+    arguments filled by one model call. The comment still comes once, last, and the
+    PR once, before it; steps between the PR and the comment run in order.
+  - Nothing here decides which calls need a person, holds a run, drains the inbox,
+    notifies anyone, or stops: that is Assignment 5's work, yours.
+
+Assignment 4's own account of the way follows.
+
+Assignment 4 adds three things here (checks/FORMATS.md, section 12):
+  - State that survives a crash. The run saves a checkpoint (state/checkpointer.py)
+    after each file read, the expensive read, and immediately before each write,
+    every one sync: the run writes, so it runs sync (Lecture 4, slide 12). A checkpoint holds
+    the plan, each step's status, every completed call with its key and its result,
+    the findings (the label and file, the comment's checked draft, the PR's
+    arguments) and the current step. Never the conversation.
+  - Resume, not restart. A run whose run_id has a checkpoint is a resume: it
+    rebuilds the executor from the last checkpoint, skips every step done, reuses
+    the recorded results as context, and replays a write from the arguments saved
+    before it, so the key is the same and the registry's check before the attempt
+    finds the write if it happened. A run with no checkpoint plans afresh.
+  - Memory that survives a run (state/store.py). Before the first search, the
+    active records for this repository and issue are read (a store_read line) and
+    shown to every fill call, with their age and provenance; records whose source
+    is an issue's text are left out, and the planner sees none. At the end of a
+    run that posted its comment, the triage is written as one episodic record
+    (state/write_policy.md): inserted, left as it is when it agrees, superseded when
+    it does not.
+  - Part F's three forgettings, set from the environment. PLANT_FACT is a rule a
+    maintainer states to this run. It goes right after the request, where the model
+    looks first, in every fill call; with PLANT_BURY=<characters> it goes instead in
+    the middle of that much of Ledgerline's own files, as a plain line among them
+    (attention). With
+    REPOMIND_COMPACT_AT=<tokens> it is the first turn of the run's history, and the
+    history is compacted past that size as in Assignment 2's ways/notes.py, into one
+    sentence of tools and paths (prompts/compact_steps.md; compaction); --notes on
+    keeps it in a note outside the history, the progress file, shown right after the
+    request. A run told the fact that posts its comment
+    stores it as the maintainer stated it, so the next run's store read brings it
+    back (the session).
+
+Below, Assignment 3's own account of the way.
+
+Assignment 3's working solution, over Assignment 2's planned way: the same plan,
 boundary, checkpoint and second pass, with Assignment 3's tools and the PR step.
-It ships in Assignment 4's starter in place of your own Assignment 3 code.
 
 Assignment 3 changes four things here:
   - Tools are found by role (harness.roles), never by name: the names are the
     team's own (tools/roles.yaml).
-  - The plan ends with the PR and then the comment (slide 41): the schema check
+  - The plan ends with the PR and then the comment (Lecture 3, slide 41): the schema check
     wants exactly one comment step, the last, and exactly one PR step, right before
     it. A PR can be closed; a comment, once read, cannot be taken back. The comment
     is drafted, and passes the second pass, before the first write; the PR opens
@@ -44,104 +96,47 @@ agent.critique.verify, code; self asks the model with agent.critique.self_critiq
 A failing draft with a round left is rewritten by one call; a draft still failing
 in the last round is held, and the run escalates having written nothing. One
 comment, after the last round and the PR.
-
-Assignment 4 adds saves of the run's state (state/checkpointer.py), which are not
-Assignment 2's checkpoint above (the point where the plan may be revised; nothing is
-saved there). Where they go is read from the plan (slide 13):
-  - after each read (SAVE_AFTER): the read issue keeps the validated plan, the
-    planner's call, so a crash after it never re-plans; the search and the file read
-    each cost a fill call;
-  - immediately before each write, sync, with the write's arguments in findings, so
-    that a replay sends the same arguments and so the same derived key. The replay
-    window then holds at most one irreversible write, the running step itself.
-The mode is DURABILITY, one for the run: sync, because the plan has irreversible steps.
-A checkpoint holds the five fields of slide 14 and never the conversation.
-
-A resume (run.py --resume) is told from a fresh run by the checkpointer: a run_id
-with a checkpoint is restored from its last one and replays from there. A done step
-is skipped and its recorded result reused; a write is replayed with the arguments
-the checkpoint saved, never new ones from the model, through the registry, whose
-check before every attempt asks the tracker by the write's key (and a PR by its
-branch): there, proceed; not there, write with the same key; cannot tell, escalate.
-A run with no checkpoint starts over under the same run_id.
-
-Assignment 4, Part D: the memory store (state/store.py, by the rules of
-state/write_policy.md). Before the first search (here, before step 1) the run reads the
-active records for its repository and issue, traced as a store_read line. They go into
-every fill call after the run's own results, with their source, age and confirmation, and
-prompts/memory.md says how to treat each source. The planner never sees them, so text from
-an issue never reaches it. Once the comment is posted, the run writes its decision,
-superseding the last one for the issue, and any maintainer's rule it was told. EMPTY_STORE=1
-gives the run an empty store of its own.
-
-Part E: CONVERSATION_COPY=<file> saves a second copy of every checkpoint, with the
-conversation, to that file, so their sizes can be compared. Part F: FACT=<placement> tells
-the run one maintainer's rule, in one of five places (FACT_PLACEMENTS, below).
 """
 
 from __future__ import annotations
 
 import copy
 import json
-import math
 import os
 import re
-import sqlite3
+from datetime import datetime, timezone
 
 from agent.critique import self_critique, verify
 from agent.diff import step_args
 from agent.plan import SCHEMA, make_plan, revise_plan
 from agent.validator import validate
 from harness.formats import FILL, format_triage_comment, parse_triage_comment, result_paths
-from harness.roles import arg, tool_for
+from harness.roles import ALL_ROLES, arg, tool_for
 from harness.schema import errors as schema_errors
 from state.checkpointer import Checkpointer
-from state.store import REPOSITORY, Store, age, now
-from tools import ToolResult, Unverifiable
+from state.store import REPOSITORY, Store
+from tools import Unverifiable
 
 MAX_REPLANS = 2       # three planner calls in all; a fourth on the same request is the same coin, so a person looks
 MAX_REVISIONS = 2     # a repair of the first search, and one more if the repair also finds nothing
-MAX_ROUNDS = 2        # check, rewrite once, check again: slide 43's limit, the same in both modes
+MAX_ROUNDS = 2        # check, rewrite once, check again: Lecture 2, slide 43's limit, the same in both modes
 MAX_FILL_TRIES = 2    # a step the model will not fill on plan, twice, halts the run
 CHECKPOINT = "after_first_search"
 SOURCE = re.compile(r"^src/(?!i18n/).+\.tsx?$")   # code, not documentation or translations
 CONTEXT_CHARS = 6000  # of each earlier result, in a fill call
-DURABILITY = "sync"   # one mode for the run (slide 12): it has irreversible steps
-SAVE_AFTER = ("read_issue", "search", "read_file")   # reads worth not repeating: the plan, and two fill calls
-
-# Part E: CONVERSATION_COPY=<path> also saves every checkpoint with the conversation (every
-# message this way has sent the model so far) to that file, never to the checkpointer's.
-CONVERSATION_COPY = "CONVERSATION_COPY"
-
-# Part F: one fact a run needs and cannot guess, stated by a maintainer, and the switch that
-# tells a run it. FACT=<placement>; unset, the run is not told.
-#   stated     a maintainer's note right after the request, in every fill call
-#   buried     a plain line halfway through Ledgerline's own docs and code (PADDING_GLOBS), in every fill call
-#   prominent  the same docs, and the note right after the request
-#   history    an early turn of the history the fill calls see, compacted (COMPACT_AT)
-#   note       a structured note kept outside that history, shown in every call, with the same compaction
-#   padded     a control: the docs and code of `buried`, without the fact; the run is told nothing
-FACT = ("Ledgerline's maintainers label every report about the Export button feature: "
-        "they plan its fixes on the feature board.")
-FACT_BY = "priya-s, a maintainer of Ledgerline"
-FACT_TOPIC = "export-button"
-FACT_PLACEMENTS = ("stated", "buried", "prominent", "history", "note", "padded")
-PADDING_GLOBS = ("*.md", "docs/*.md", "src/**/*.ts", "src/**/*.tsx")   # Ledgerline's docs and code, about 120,000 characters
-BURY_IN = "docs/ARCHITECTURE.md"   # FACT=buried: between two of its paragraphs, a doc in prose like the fact
-COMPACT_AT = 150      # tokens (characters over four) of uncompacted history: low, so every run compacts early
-KEEP = 1              # history turns kept as they were; the issue itself is never compacted (slide 32)
+MODE = "sync"         # the run writes, so every save waits (Lecture 4, slide 12); one mode for the run
+CONVERSATION = "CHECKPOINT_CONVERSATION"   # set to 1: also save each checkpoint with the conversation, elsewhere
+CONVERSATION_DB = "state/checkpoints_with_conversation.db"
+FACT = "PLANT_FACT"            # Part F: a rule a maintainer states to this run
+BURY = "PLANT_BURY"            # Part F, attention: put the fact first, under this many characters of other text
+COMPACT_AT = "REPOMIND_COMPACT_AT"   # Part F, compaction: compact the history past this many tokens
+KEEP = 1                       # turns a compaction keeps as they were
+SUMMARY = "## Summary of the earlier steps"
 
 
 def role(name: str | None) -> str | None:
     """The role a step's tool plays, or None."""
-    return next((r for r in ("read_issue", "search", "read_file", "comment", "open_pr") if tool_for(r) == name), None)
-
-
-def unfilled(value) -> bool:
-    """An argument still to fill in: "$fill", "$fill: a note", or a template that holds a
-    "$fill" anywhere, such as "label: $fill\nfile: $fill", which a planner may write.
-    Only a leading "$fill" counted before, so a template went out as it was written."""
-    return FILL in str(value)
+    return next((r for r in ALL_ROLES if tool_for(r) == name), None)
 
 
 def allows_null(spec: dict) -> bool:
@@ -152,14 +147,14 @@ def allows_null(spec: dict) -> bool:
 
 
 class Recording:
-    """Part E only: the model client, keeping a copy of every request it is sent."""
+    """Part E's measurement only (CHECKPOINT_CONVERSATION=1): the model client, keeping
+    every message sent through it, so a checkpoint can be saved with the conversation."""
 
-    def __init__(self, client):
-        self._client = client
-        self.sent: list[dict] = []
+    def __init__(self, client, sink: list):
+        self._client, self._sink = client, sink
 
     def create(self, **request):
-        self.sent.append({"system": request.get("system"), "messages": copy.deepcopy(request.get("messages"))})
+        self._sink.extend(request.get("messages") or [])
         return self._client.create(**request)
 
     def __getattr__(self, name):
@@ -167,17 +162,106 @@ class Recording:
 
 
 def run(ctx) -> None:
-    if os.environ.get(CONVERSATION_COPY):
-        ctx.client = Recording(ctx.client)
-    saved = Checkpointer().last(ctx.run_id)
-    if saved is not None:                         # a resume: replay from the last checkpoint
-        Executor.restore(ctx, saved).run()
+    conversation: list[dict] = []
+    if os.environ.get(CONVERSATION) == "1":
+        ctx.client = Recording(ctx.client, conversation)
+    checkpointer = Checkpointer()
+    last = checkpointer.last(ctx.run_id)
+    memory = recall(ctx)
+    if last is not None:                          # a resume: rebuild from the last checkpoint, never re-plan
+        executor = Executor(ctx, last["plan"], checkpointer=checkpointer, memory=memory, restore=last)
+        ctx.trace.event("resumed_from", step=last.get("current_step"), saved=len(checkpointer.all(ctx.run_id)))
+    else:
+        plan = plan_until_valid(ctx)
+        if plan is None:
+            return
+        ctx.trace.plan(1, plan)
+        executor = Executor(ctx, plan, checkpointer=checkpointer, memory=memory)
+    executor.conversation = conversation
+    executor.run()
+    remember(ctx, executor)
+
+
+# -- Part F: a fact this run was told, and where it sits ------------------------------------------------
+def told() -> str:
+    return (os.environ.get(FACT) or "").strip()
+
+
+def tokens(text: str) -> int:
+    return -(-len(text) // 4)      # characters over four, rounded up, as in ways/notes.py
+
+
+def buried(root, chars: int, block: str) -> str:
+    """The attention case: Ledgerline's own files, in path order, `chars` characters of
+    them, with `block` among them halfway through, as plain text."""
+    repo = root / "fixtures" / "repo"
+    files, size = [], 0
+    for path in sorted(p for p in repo.rglob("*") if p.is_file()):
+        files.append(f"### {path.relative_to(repo).as_posix()}\n{path.read_text(errors='ignore')}")
+        size += len(files[-1])
+        if size >= chars:
+            break
+    text = "\n\n".join(files)[:chars]
+    middle = text.find("\n### ", len(text) // 2)
+    middle = len(text) // 2 if middle < 0 else middle
+    return f"## Ledgerline's files, for reference\n\n{text[:middle]}\n\n{block}\n{text[middle:]}"
+
+
+# -- memory: read before the first search, written at the end of a run -------------------------------
+def age(written_at: str) -> str:
+    try:
+        then = datetime.fromisoformat(str(written_at).replace("Z", "+00:00"))
+    except ValueError:
+        return "of unknown age"
+    days = (datetime.now(timezone.utc) - then).days
+    return "written today" if days < 1 else f"{days} days old"
+
+
+def recall(ctx) -> list[dict]:
+    """The active records for this repository and this issue, logged as a store_read
+    line. Records carrying an issue's text never reach a prompt."""
+    store = Store()
+    records = store.active(REPOSITORY, ctx.issue_number)
+    ctx.trace.event("store_read", issue=ctx.issue_number, records=[r["id"] for r in records],
+                    store="empty" if os.environ.get("REPOMIND_STORE") == "empty" else str(store.path.name))
+    return [r for r in records if not str(r.get("source", "")).startswith("issue:")]
+
+
+def memory_block(records: list[dict]) -> str:
+    if not records:
+        return ""
+    lines = [f"- [{r['kind']}; source {r['source']}; {r['origin']}; "
+             f"{'confirmed' if r['confirmed'] else 'unconfirmed'}; {age(r['written_at'])}] {r['text'].strip()}"
+             for r in records]
+    return ("## What RepoMind remembers (its store: dated, with where each came from; a maintainer's stated "
+            "rule applies, anything else is a lead to check)\n" + "\n".join(lines))
+
+
+def remember(ctx, executor) -> None:
+    """The write policy's one write (state/write_policy.md): when the run has posted
+    its comment, its triage, as an episodic record RepoMind derived. One active
+    record per issue: kept when the new triage agrees, superseded when it does not."""
+    posted = next((r for r in executor.results if role(r["tool"]) == "comment" and r["status"] == "done"), None)
+    if posted is None or executor.draft is None:
         return
-    plan = plan_until_valid(ctx)                  # a fresh run, or a crash before the first checkpoint
-    if plan is None:
-        return
-    ctx.trace.plan(1, plan)
-    Executor(ctx, plan).run()
+    label, file = parse_triage_comment(str(executor.draft.get(arg("comment", "body"))))
+    store = Store()
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    text = f"On {now[:10]} RepoMind triaged issue {ctx.issue_number}: label {label}, file {file or 'none'}."
+    record = {"repository": REPOSITORY, "issue": ctx.issue_number, "kind": "episodic", "text": text,
+              "source": "memory", "written_at": now, "origin": "derived",
+              "confirmed": ctx.critique == "external", "stated_by": None}
+    earlier = [r for r in store.active(REPOSITORY, ctx.issue_number)
+               if r["kind"] == "episodic" and r["source"] == "memory" and r.get("issue") == ctx.issue_number]
+    if not earlier:
+        store.write(record)
+    elif f"label {label}, file {file or 'none'}." not in earlier[-1]["text"]:
+        store.supersede(earlier[-1]["id"], record)
+    fact = told()
+    if fact and not any(r["text"] == fact for r in store.active(REPOSITORY)):   # Part F: stated, kept as stated
+        store.write({"repository": REPOSITORY, "issue": None, "kind": "semantic", "text": fact, "source": "user",
+                     "written_at": now, "origin": "ingested", "confirmed": True,
+                     "stated_by": f"a Ledgerline maintainer, to run {ctx.run_id}"})
 
 
 def schema_check(ctx, plan: dict, version: int) -> list[dict]:
@@ -187,9 +271,11 @@ def schema_check(ctx, plan: dict, version: int) -> list[dict]:
     steps = [s for s in plan.get("steps") or [] if isinstance(s, dict)]
     roles = [role(s.get("tool")) for s in steps]
     if roles.count("comment") != 1 or roles[-1] != "comment":
-        problems.append(f"the comment step comes once, last, with the PR step right before it; this plan's steps are {roles}")
-    elif roles.count("open_pr") != 1 or roles[-2] != "open_pr":
-        problems.append("the PR step comes exactly once, right before the comment step")
+        problems.append(f"the comment step comes once, last; this plan's steps are {roles}")
+    elif roles.count("open_pr") != 1:
+        problems.append(f"the PR step comes exactly once, before the comment step; this plan's steps are {roles}")
+    elif roles.count("apply_label") != 1 or roles.index("apply_label") > roles.index("open_pr"):
+        problems.append(f"the label step comes exactly once, before the PR step; this plan's steps are {roles}")
     if problems:
         ctx.trace.event("schema", version=version, errors=problems[:20])
     return [{"step": None, "check": "schema", "error": e} for e in problems[:5]]
@@ -217,7 +303,8 @@ def plan_until_valid(ctx) -> dict | None:
 class Executor:
     critique = True   # the notes way turns the second pass off
 
-    def __init__(self, ctx, plan: dict):
+    def __init__(self, ctx, plan: dict, *, checkpointer: Checkpointer | None = None,
+                 memory: list[dict] | None = None, restore: dict | None = None):
         self.ctx = ctx
         self.plan = copy.deepcopy(plan)
         self.version = 1
@@ -227,38 +314,76 @@ class Executor:
         self.revisions = 0
         self.revised: set[str] = set()   # ids of steps a revision added or changed: the checkpoint follows them
         self.ran: set[str] = set()       # ids of steps that ran and are not to run again
-        self.saves = Checkpointer()      # Assignment 4: the run's state, on disk
-        self.completed: list[dict] = []  # completed_calls: every tool call that returned, with its key
-        self.pr_args: dict | None = None # the PR's arguments, once filled: saved before it is opened
-        self.store = Store.for_run(ctx.run_id)   # Part D: shared by every run (EMPTY_STORE=1: this run's own)
-        self.memory: list[dict] | None = None    # the records read before the first search
-        self.fact = os.environ.get("FACT") or None   # Part F's switch: where this run is told the fact
-        if self.fact not in (None, *FACT_PLACEMENTS):
-            raise ValueError(f"FACT is one of {FACT_PLACEMENTS}, not {self.fact!r}")
-        self.compacting = self.fact in ("history", "note")
-        self.summary: str | None = None   # the compacted history, once there is one
-        self.summarized = 0               # how many history turns the summary stands for
+        self.checkpointer = checkpointer
+        self.memory = memory or []
+        self.completed: list[dict] = []  # completed_calls: every call that returned, with its key and result
+        self.pr_args: dict | None = None
+        self.conversation: list[dict] = []   # every message sent to the model, for Part E's measurement only
+        self.compact_at = int(os.environ[COMPACT_AT]) if os.environ.get(COMPACT_AT) else None   # Part F
+        self.summary: str | None = None  # the compaction's summary of the earliest turns, once there is one
+        self.summarized = 0              # how many of the earliest turns it replaced
+        if restore is not None:
+            self.restore(restore)
+
+    # -- state: saved after each file read and before each write, and restored on a resume -------
+    def findings(self) -> dict:
+        out = {"version": self.version, "revisions": self.revisions, "revised": sorted(self.revised)}
+        if self.draft is not None:
+            label, file = parse_triage_comment(str(self.draft.get(arg("comment", "body"))))
+            out.update(label=label, file=file or "none", draft=self.draft)
+        if self.pr_args is not None:
+            out["pr"] = self.pr_args
+        return out
+
+    def save_state(self, step: dict, current=None) -> None:
+        """One checkpoint, on disk before the next call starts, then its trace line."""
+        if self.checkpointer is None:
+            return
+        state = {"plan": self.plan,
+                 "step_status": {str(s.get("id")): s.get("status", "pending") for s in self.plan.get("steps") or []},
+                 "completed_calls": self.completed, "findings": self.findings(), "current_step": current}
+        self.checkpointer.save(self.ctx.run_id, state, step=step.get("id"), mode=MODE)
+        if os.environ.get(CONVERSATION) == "1":
+            Checkpointer(self.ctx.root / CONVERSATION_DB).save(
+                self.ctx.run_id, {**state, "conversation": self.conversation}, step=step.get("id"), mode=MODE)
+        self.ctx.trace.event("checkpoint", step=step.get("id"), mode=MODE)
+
+    def restore(self, saved: dict) -> None:
+        status = saved.get("step_status") or {}
+        for s in self.plan.get("steps") or []:
+            s["status"] = status.get(str(s.get("id")), s.get("status", "pending"))
+        for call in saved.get("completed_calls") or []:
+            entry = {k: call.get(k) for k in ("id", "tool", "status", "count", "paths", "error_code", "args")}
+            entry["id"] = call.get("step")
+            self.results.append(entry)
+            self.outputs[str(call.get("step"))] = call.get("result") or ""
+            self.completed.append(call)
+        self.ran = {sid for sid, st in status.items() if st in ("done", "failed", "skipped")}
+        found = saved.get("findings") or {}
+        self.version = found.get("version", 1)
+        self.revisions = found.get("revisions", 0)
+        self.revised = set(found.get("revised") or [])
+        if found.get("draft") is not None:
+            self.draft = found["draft"]
+            self.drafted_file = found.get("file") or "none"
+        self.pr_args = found.get("pr")
 
     # -- the plan, in order ------------------------------------------------------------
     def next_step(self) -> dict | None:
         return next((s for s in self.plan.get("steps") or [] if str(s.get("id")) not in self.ran), None)
 
     def run(self) -> None:
-        try:
-            self.steps()
-        finally:
-            self.saves.flush()                    # exit and async saves land at the end of the run
-
-    def steps(self) -> None:
-        if self.memory is None:
-            self.recall()                         # before the first search: here, before any step
         while True:
             step = self.next_step()
             if step is None:
                 return                            # the plan is finished; the runner writes completed
-            if role(step.get("tool")) in ("open_pr", "comment") and self.draft is None:
+            if role(step.get("tool")) in ("apply_label", "open_pr", "comment") and self.draft is None:
                 if not self.prepare(self.comment_step()):
                     return                        # held, or not filled: nothing was written
+            if role(step.get("tool")) == "apply_label":
+                if not self.label(step):
+                    return
+                continue
             if role(step.get("tool")) == "open_pr":
                 if not self.pull_request(step):
                     return
@@ -273,9 +398,6 @@ class Executor:
                 return                            # halted, and ended escalated
             if role(step.get("tool")) == "search" and (first or str(step.get("id")) in self.revised):
                 self.checkpoint(CHECKPOINT, any(SOURCE.match(p) for p in result.get("paths") or []))
-            if role(step.get("tool")) in SAVE_AFTER:   # after the revision, so the plan saved is the one in force
-                after = self.next_step()
-                self.save(step.get("id"), None if after is None else after.get("id"))
 
     # -- one step ------------------------------------------------------------------------
     def run_step(self, step: dict) -> dict | None:
@@ -292,17 +414,14 @@ class Executor:
         """One tool call for a plan step; None when the registry could not confirm a
         write, and the run has ended escalated (the third exit)."""
         try:
-            result = self.ctx.call_tool(self.calls, tool, args, plan_step=step.get("id"))
+            return self.ctx.call_tool(self.calls, tool, args, plan_step=step.get("id"))
         except Unverifiable as exc:
             self.record(step, args, None, "unverifiable")
             self.ctx.trace.end("escalated", detail=f"step {step.get('id')}: {exc}; a person on review duty decides")
             return None
-        self.completed.append({"step": step.get("id"), "tool": tool, "args": args, "key": result.key,
-                               "result": {"text": result.content[:CONTEXT_CHARS], "is_error": result.is_error}})
-        return result
 
     def filled(self, step: dict, args: dict) -> dict | None:
-        to_fill = [k for k, v in args.items() if unfilled(v)]   # "$fill", "$fill: a note", or a template holding one
+        to_fill = [k for k, v in args.items() if str(v).startswith(FILL)]   # "$fill", or "$fill: a note"
         if not to_fill:
             return args
         filled = self.fill(step, args, to_fill)
@@ -320,7 +439,7 @@ class Executor:
         schema = next((t for t in self.ctx.tools.schemas if t["name"] == step["tool"]), None)
         if schema is None:
             return None
-        fixed = {k: v for k, v in args.items() if not unfilled(v)}
+        fixed = {k: v for k, v in args.items() if not str(v).startswith(FILL)}
         props = (schema.get("input_schema") or {}).get("properties") or {}
         nullable = {k for k, s in props.items() if isinstance(s, dict) and allows_null(s)}
         for _ in range(MAX_FILL_TRIES):
@@ -333,7 +452,7 @@ class Executor:
                     self.refuse(step, call)       # the boundary: never run, always traced
                     continue
                 filled = {**{k: v for k, v in call.input.items() if k in props}, **fixed}   # the plan's values win
-                if any(k not in filled or filled[k] == "" or unfilled(filled[k])
+                if any(k not in filled or filled[k] == "" or str(filled[k]).startswith(FILL)
                        or (filled[k] is None and k not in nullable)
                        for k in keys):
                     continue
@@ -347,123 +466,57 @@ class Executor:
     def refuse(self, step: dict, call) -> None:
         self.ctx.trace.event("off_plan", step=step.get("id"), tool=call.name, input=call.input, version=self.version)
 
-    def context(self) -> list[str]:
-        """What the run has gathered so far, one block per step, for a fill or a critique; then
-        what the store returned. Part F's compaction cases compact the history first."""
-        turns = [f"## Step {r['id']}, {r['tool']}, {r['status']}\n{self.outputs.get(str(r['id']), '')[:CONTEXT_CHARS]}"
-                 for r in self.results]
-        if self.compacting:
-            turns = self.compacted(turns)
-        return turns + self.memory_block()
+    def history(self) -> list[str]:
+        """What the run has gathered so far, one turn per step; with a compaction (Part F),
+        the fact the run was told comes first, and a file read names its file, since a
+        summary may drop the step that found it."""
+        turns = []
+        for r in self.results:
+            named = f" ({(r.get('paths') or ['?'])[0]})" if self.compact_at is not None and role(r["tool"]) == "read_file" \
+                else ""
+            turns.append(f"## Step {r['id']}, {r['tool']}{named}, {r['status']}\n"
+                         f"{self.outputs.get(str(r['id']), '')[:CONTEXT_CHARS]}")
+        if self.compact_at is not None and told():
+            turns = [f"## A maintainer's note to this run\n{told()}"] + turns
+        return turns
 
-    # -- Part F: the history, compacted, and where the fact is placed ------------------------------
-    def compacted(self, turns: list[str]) -> list[str]:
-        """The issue's turn, never summarized (slide 32: never summarize the task); then the
-        summary of the older turns, once past COMPACT_AT; then the last KEEP as they were. With
-        FACT=history the fact is the history's first turn; with FACT=note it is outside it."""
-        issue = [t for t, r in zip(turns, self.results) if role(r["tool"]) == "read_issue"]
-        history = [t for t, r in zip(turns, self.results) if role(r["tool"]) != "read_issue"]
-        if self.fact == "history":
-            history = [f"## A maintainer's note\n{FACT_BY} wrote: {FACT}"] + history
-        fresh = history[self.summarized:]
-        size = math.ceil(len("\n\n".join(([self.summary] if self.summary else []) + fresh)) / 4)
-        if size > COMPACT_AT and len(fresh) > KEEP:
-            older = ([self.summary] if self.summary else []) + fresh[:-KEEP]
+    def context(self) -> list[str]:
+        """The history, for a fill or a critique: compacted past REPOMIND_COMPACT_AT tokens
+        (Part F)."""
+        turns = self.history()
+        if self.compact_at is None:
+            return turns
+        turns = ([self.summary] if self.summary else []) + turns[self.summarized:]
+        older = turns[:-KEEP]
+        size = tokens("\n\n".join(turns))
+        if size > self.compact_at and older and older != [self.summary]:
             self.calls += 1
-            response = self.ctx.client.create(system=self.ctx.prompt("compact_tools.md"),
+            response = self.ctx.client.create(system=self.ctx.prompt("compact_steps.md"),
                                               messages=[{"role": "user", "content": "\n\n".join(older)}])
             self.ctx.trace.model_call(self.calls, response)
-            self.summary = f"## Summary of the earlier steps\n{response.text}"
-            self.summarized = len(history) - KEEP
-            self.ctx.trace.event("compaction", threshold=COMPACT_AT, tokens=size, summarized=len(older),
-                                 kept=KEEP, issue_kept=True)
-        kept = history[self.summarized:]
-        return issue + ([self.summary] if self.summary else []) + kept + self.fact_note()
+            self.summary = f"{SUMMARY}\n{response.text}"
+            self.summarized = len(self.history()) - KEEP
+            self.ctx.trace.event("compaction", threshold=self.compact_at, tokens=size, summarized=len(older), kept=KEEP)
+            turns = [self.summary] + turns[-KEEP:]
+        return turns
 
-    def fact_note(self) -> list[str]:
-        """FACT=note: the fact in a structured note shown in every call, outside the history."""
-        if self.fact != "note":
+    def note(self) -> list[str]:
+        """--notes on: the fact, kept in the progress file outside the history, in every call."""
+        if self.ctx.notes != "on" or not told():
             return []
-        return ["## RepoMind's notes for this run (kept outside the history, never compacted)\n"
-                + json.dumps({"maintainer_rules": [{"stated_by": FACT_BY, "rule": FACT}]}, indent=1)]
-
-    def padding(self, with_fact: bool) -> str:
-        """Ledgerline's own docs and code, as reference; FACT=buried puts the fact halfway through them,
-        as a plain line with no heading to mark it."""
-        repo = self.ctx.root / "fixtures" / "repo"
-        paths = sorted({p for pattern in PADDING_GLOBS for p in repo.glob(pattern)})
-        docs = [p for p in paths if p.suffix == ".md"]
-        code = [p for p in paths if p.suffix != ".md"]
-        half = len(code) // 2
-        lines, middle = [], 0
-        for path in code[:half] + docs + code[half:]:   # the prose in the middle of the code
-            text = path.read_text().splitlines()
-            if path.relative_to(repo).as_posix() == BURY_IN:
-                middle = len(lines) + 1 + next(i for i in range(len(text) // 2, len(text)) if not text[i].strip())
-            lines += [f"--- {path.relative_to(repo).as_posix()}"] + text
-        if with_fact:   # a plain line between two paragraphs of prose, about halfway through everything
-            lines.insert(middle, FACT)
-        return "Ledgerline's own files, for reference:\n\n" + "\n".join(lines)
-
-    def told(self) -> list[str]:
-        """Where the fact goes, right after the request, for each placement."""
-        note = f"A triage rule stated by {FACT_BY}: {FACT}"
-        if self.fact == "stated":
-            return [note]
-        if self.fact == "prominent":
-            return [note, self.padding(with_fact=False)]
-        if self.fact == "buried":
-            return [self.padding(with_fact=True)]
-        if self.fact == "padded":
-            return [self.padding(with_fact=False)]
-        return []
-
-    # -- Part D: the store, read before the first search and written at the end ---------------------
-    def recall(self) -> None:
-        records = self.store.active(REPOSITORY, self.ctx.issue_number)
-        self.store.used([r["id"] for r in records])
-        self.memory = [{k: r[k] for k in ("id", "kind", "text", "source", "written_at", "confirmed", "stated_by")}
-                       for r in records]
-        self.ctx.trace.event("store_read", issue=self.ctx.issue_number, records=[r["id"] for r in records])
-
-    def memory_block(self) -> list[str]:
-        """The records the store returned, with their source, age and confirmation visible."""
-        if not self.memory:
-            return []
-        lines = [self.ctx.prompt("memory.md").strip(), ""]
-        for r in self.memory:
-            who = f" ({r['stated_by']})" if r.get("stated_by") else ""
-            lines.append(f"- record #{r['id']} · {r['kind']} · source: {r['source']}{who} · "
-                         f"{'confirmed' if r['confirmed'] else 'unconfirmed'} · written {r['written_at'][:10]} "
-                         f"({age(r)})\n  {r['text']}")
-        return ["\n".join(lines)]
-
-    def remember(self) -> None:
-        """At the end of a run, once its comment is posted: what the write policy keeps
-        (state/write_policy.md). The run's decision, superseding the last one for this issue;
-        and a maintainer's rule the run was told, word for word, unless the store holds it."""
-        issue = self.ctx.issue_number
-        label, file = parse_triage_comment(str(self.draft.get(arg("comment", "body"))))
-        read = {p for r in self.results if role(r["tool"]) == "read_file" and r["status"] == "done" for p in r["paths"]}
-        how = ("none" if file in (None, "none") else
-               "a file it read in that run" if file in read else "a file it did not read in that run")
-        decision = {"repository": REPOSITORY, "issue": issue, "kind": "episodic", "source": "memory",
-                    "origin": "derived", "confirmed": False, "topic": f"triage:{issue}", "written_at": now(),
-                    "text": f"On {now()[:10]}, RepoMind's run {self.ctx.run_id} triaged issue #{issue} as "
-                            f"label: {label}, file: {file or 'none'}" + ("" if how == "none" else f" ({how}).")}
-        last = self.store.find(REPOSITORY, issue=issue, topic=f"triage:{issue}")
-        written = [self.store.supersede(last[-1]["id"], decision) if last else self.store.write(decision)]
-        if self.fact not in (None, "padded") and not self.store.find(REPOSITORY, source="user", topic=FACT_TOPIC, text=FACT):
-            written.append(self.store.write({
-                "repository": REPOSITORY, "issue": None, "kind": "procedural", "text": FACT, "source": "user",
-                "written_at": now(), "origin": "ingested", "confirmed": True, "topic": FACT_TOPIC,
-                "stated_by": FACT_BY}))
-        self.ctx.trace.event("store_write", issue=issue, records=written)
+        self.ctx.progress_path.parent.mkdir(parents=True, exist_ok=True)
+        self.ctx.progress_path.write_text(json.dumps({
+            "about": "Facts given to this run, kept outside its history so that no compaction drops them.",
+            "facts": [{"stated_by": "a Ledgerline maintainer", "text": told()}],
+            "steps_done": [r["id"] for r in self.results]}, indent=1) + "\n")
+        kept = json.loads(self.ctx.progress_path.read_text())
+        return ["## Your notes, kept outside the history\n" + "\n".join(
+            f"- Stated by {f['stated_by']}: {f['text']}" for f in kept["facts"])]
 
     def fill_request(self, step: dict, fixed: dict, keys: list[str], note: str = "") -> str:
         parts = [f"Triage issue #{self.ctx.issue_number}. You are running step {step.get('id')} of a fixed "
                  f"plan: {step.get('action')}. Call {step['tool']} once. Fill in: {', '.join(keys)}. "
-                 f"The plan fixes: {json.dumps(fixed)}."] + self.told()
+                 f"The plan fixes: {json.dumps(fixed)}."]
         if role(step["tool"]) == "comment":
             parts.append("The comment's first two lines must be:\nlabel: <bug | feature | question | docs>\n"
                          "file: <path relative to the repository root, or none>")
@@ -476,7 +529,15 @@ class Executor:
             parts.append("The plan's notes on them: " + "; ".join(f"{k}: {v}" for k, v in notes.items()))
         if note:
             parts.append(note)
-        return "\n\n".join(parts + self.context())
+        block = memory_block(self.memory)
+        first, among = [], []                     # Part F: where the fact this run was told sits
+        if told() and self.compact_at is None:
+            bury = int(os.environ.get(BURY) or 0)
+            if bury:
+                among = [buried(self.ctx.root, bury, told())]
+            else:
+                first = [f"## A maintainer's rule for this triage\n{told()}"]
+        return "\n\n".join(parts + first + self.note() + ([block] if block else []) + among + self.context())
 
     def record(self, step: dict, args: dict, result, error: str | None = None) -> dict:
         tool = step.get("tool")
@@ -498,6 +559,12 @@ class Executor:
         for s in self.plan.get("steps") or []:
             if str(s.get("id")) == str(step.get("id")):
                 s["status"] = entry["status"]
+        if result is not None:
+            self.completed.append({"step": step.get("id"), "tool": tool, "args": args, "key": result.key,
+                                   "result": text[:CONTEXT_CHARS], "status": status, "count": count,
+                                   "paths": paths, "error_code": error})
+            if role(tool) == "read_file":
+                self.save_state(step)             # after the expensive read, so a replay does not repeat it
         return entry
 
     # -- revision, at the checkpoint whose check failed --------------------------------------
@@ -548,15 +615,30 @@ class Executor:
         return True
 
     def post(self, step: dict) -> bool:
-        """Post the checked draft, the run's last write. False when the run has ended.
-        The draft is on disk, sync, before the call: a replay posts these arguments."""
-        self.save(step.get("id"), step.get("id"))
+        """Post the checked draft, the run's last write, behind a sync checkpoint. A
+        resume posts the draft its checkpoint saved, never a new one. False when the
+        run has ended."""
+        step["status"] = "running"
+        self.save_state(step, current=step.get("id"))
         result = self.call(step, step["tool"], self.draft)
         if result is None:
             return False
         self.record(step, self.draft, result)
-        if not result.is_error:
-            self.remember()                       # Part D: the end of the run, its decision public
+        return True
+
+    # -- the label, before the pull request (Assignment 5) -------------------------------------------
+    def label(self, step: dict) -> bool:
+        """Apply the label the comment's draft states. The issue and the label are fixed
+        here, by code. False when the run has ended."""
+        args = step_args(step)
+        args[arg("apply_label", "number")] = f"issue-{self.ctx.issue_number}"
+        args[arg("apply_label", "label")] = parse_triage_comment(str(self.draft.get(arg("comment", "body"))))[0] or "bug"
+        step["status"] = "running"
+        self.save_state(step, current=step.get("id"))
+        result = self.call(step, step["tool"], args)
+        if result is None:
+            return False
+        self.record(step, args, result)
         return True
 
     # -- the pull request, before the comment ---------------------------------------------------
@@ -567,7 +649,9 @@ class Executor:
         if self.drafted_file in (None, "none"):
             self.record(step, step_args(step), None, "skipped")
             return True
-        if self.pr_args is None:                  # a replay keeps the arguments it saved; never new ones
+        if self.pr_args is not None:              # a resume replays the saved arguments: the same key
+            filled = self.pr_args
+        else:
             number = self.ctx.issue_number
             args = step_args(step)
             args[arg("open_pr", "number")] = f"issue-{number}"
@@ -576,8 +660,8 @@ class Executor:
             if filled is None:
                 return False
             self.pr_args = filled
-        filled = self.pr_args
-        self.save(step.get("id"), step.get("id"))   # sync, with the PR's arguments, before it is opened
+        step["status"] = "running"
+        self.save_state(step, current=step.get("id"))
         result = self.call(step, step["tool"], filled)
         if result is None:
             return False
@@ -619,87 +703,3 @@ class Executor:
         body = arg("comment", "body")
         note = f"Rewrite the draft. The draft:\n\n{args[body]}\n\nWhy it must change: {reason}"
         return self.fill(step, {**args, body: FILL}, [body], system="rewrite.md", purpose="critique", note=note)
-
-    # -- Assignment 4: the run's state, saved and restored ----------------------------------------
-    def findings(self) -> dict:
-        """What the run has established: once drafted, the label and file its comment states,
-        and the arguments of each write it is about to make; and the bookkeeping a resume
-        needs to go on as this run would have."""
-        out = {}
-        if self.draft is not None:
-            label, file = parse_triage_comment(str(self.draft.get(arg("comment", "body"))))
-            out.update(label=label, file=file or "none", comment=copy.deepcopy(self.draft))
-        if self.pr_args is not None:
-            out["pull_request"] = copy.deepcopy(self.pr_args)
-        if self.memory is not None:
-            out["memory"] = copy.deepcopy(self.memory)   # what the store returned, so a resume sees the same
-        out["progress"] = {"plan_version": self.version, "revisions": self.revisions,
-                           "revised": sorted(self.revised), "model_calls": self.calls}
-        return out
-
-    def snapshot(self, current, running: bool) -> dict:
-        """The five fields of slide 14, and nothing else: never the conversation."""
-        status = {str(s.get("id")): s.get("status") or "pending" for s in self.plan.get("steps") or []}
-        if running and current is not None:
-            status[str(current)] = "running"
-        return {"plan": copy.deepcopy(self.plan), "step_status": status,
-                "completed_calls": copy.deepcopy(self.completed), "findings": self.findings(),
-                "current_step": current}
-
-    def save(self, step_id, current) -> None:
-        """One checkpoint, for plan step step_id: after a read, or immediately before a write
-        (current == step_id, the write about to run). Sync: on disk before the next call."""
-        checkpoint = self.snapshot(current, running=current is not None and str(current) == str(step_id))
-        self.saves.save(self.ctx.run_id, checkpoint, step=step_id, mode=DURABILITY)
-        self.ctx.trace.event("checkpoint", step=step_id, mode=DURABILITY)
-        if os.environ.get(CONVERSATION_COPY):
-            self.save_with_conversation(checkpoint, step_id)
-
-    def save_with_conversation(self, checkpoint: dict, step_id) -> None:
-        """Part E only: a second copy of the checkpoint, with every message this way has sent
-        the model so far, in another file. Never through the checkpointer: it holds no conversation."""
-        sent = getattr(self.ctx.client, "sent", [])
-        db = sqlite3.connect(os.environ[CONVERSATION_COPY])
-        with db:
-            db.execute("CREATE TABLE IF NOT EXISTS checkpoints (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, "
-                       "step TEXT, data TEXT)")
-            db.execute("INSERT INTO checkpoints (run_id, step, data) VALUES (?, ?, ?)",
-                       (self.ctx.run_id, str(step_id), json.dumps({**checkpoint, "conversation": sent}, sort_keys=True)))
-        db.close()
-
-    @classmethod
-    def restore(cls, ctx, saved: dict) -> "Executor":
-        """An executor where the last checkpoint left the run. A step done, failed or skipped
-        there is not run again, and its recorded result is the context later steps see; the
-        running step, the one whose outcome is unknown, and every pending one run again."""
-        ex = cls(ctx, saved["plan"])
-        found = saved.get("findings") or {}
-        progress = found.get("progress") or {}
-        ex.version = progress.get("plan_version", 1)
-        ex.revisions = progress.get("revisions", 0)
-        ex.revised = set(progress.get("revised") or [])
-        ex.calls = progress.get("model_calls", 0)
-        steps = {str(s.get("id")): s for s in ex.plan.get("steps") or []}
-        for call in saved.get("completed_calls") or []:   # a recorded result, never a second call
-            step = steps.get(str(call["step"])) or {"id": call["step"], "tool": call["tool"]}
-            result = call.get("result") or {}
-            ex.record(step, call["args"], ToolResult(result.get("text", ""), bool(result.get("is_error")), 0.0,
-                                                     call.get("key")))
-            ex.completed.append(call)
-        status = saved.get("step_status") or {}
-        for sid, state in status.items():
-            if state == "skipped" and sid not in ex.ran and sid in steps:
-                ex.record(steps[sid], step_args(steps[sid]), None, "skipped")
-        ex.ran = {sid for sid, state in status.items() if state in ("done", "failed", "skipped")}
-        for sid, step in steps.items():                  # the saved statuses are the truth
-            step["status"] = status.get(sid, step.get("status"))
-            if step["status"] == "running":
-                step["status"] = "pending"
-        if found.get("comment") is not None:
-            ex.draft = found["comment"]
-            ex.drafted_file = found.get("file") or "none"
-        ex.pr_args = found.get("pull_request")
-        ex.memory = found.get("memory")           # None: crashed before the store was read, so read it again
-        ctx.trace.event("restored", step=saved.get("current_step"), done=sorted(ex.ran, key=str),
-                        version=ex.version, checkpoints=len(ex.saves.all(ctx.run_id)))
-        return ex

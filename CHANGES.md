@@ -19,6 +19,7 @@ Removals are logged like additions.
 - **Constrained:** every write to be safe to retry, and to a person when its outcome cannot be read back; the comment to the last write, after the PR
 
 ## Assignment 4
-- **Added:** a checkpointer (SQLite, keyed by run_id: plan, step status, completed calls with their keys, findings, current step) and resume from the last checkpoint; a memory store whose records carry source, time, origin and confirmation, with supersession and eviction; a write policy (`state/write_policy.md`); the store read before the first search and the run's decision written at its end; Part F's switches for where a run is told a maintainer's rule, and a compaction that keeps the issue out of it
-- **Removed:** state that lived only in the process: a killed run no longer loses its plan, its results or the arguments of the write it was making; and the starter's fill of only a leading `$fill`, which posted a template unfilled
-- **Constrained:** every write to sit behind a sync checkpoint, for its own plan step, holding the arguments it will be sent, so a replay sends the same key; a replay to reuse recorded results and never ask the model for a write's arguments again; issue text to enter the store only as an unconfirmed episode, never a fact
+- **Added:** a checkpoint after each file read and before each write, saved sync; a resume from the last checkpoint that replays a write with its saved arguments and key; a memory store of dated records with their source and origin, read before the first search; a write policy with one record per issue, superseded when it disagrees
+- **Removed:** the conversation from every checkpoint; the issue's own text from what memory shows a prompt
+- **Constrained:** a crashed run to resume, never restart; what is remembered to what a person stated or RepoMind derived, each with its source
+

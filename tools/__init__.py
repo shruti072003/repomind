@@ -1,5 +1,12 @@
 """RepoMind's tools, and the registry that runs them: Assignment 3's working solution,
-which ships in Assignment 4's starter in place of your own Assignment 3 code.
+with Assignment 5's five new tools registered.
+
+Assignment 5 adds five tools, the course's: apply_label (issues_label),
+close_issue (issues_close), push_commit (branches_push), merge_pr (pulls_merge) and
+run_tests (code_run_tests). The four writes go through the same keyed write path as
+the comment and the pull request. Your autonomy policy is enforced here: add your
+hook to the registry's hooks (step 3 below), where it runs before every call. The
+registry is yours to edit for that; the tools are not.
 
 Each tool is two files with one name: tools/<module>.json, its definition, and
 tools/<module>.py, its code. tools/roles.yaml says which tool plays each role.
@@ -9,10 +16,10 @@ Every call goes through call(), in this order:
   1. Protocol: an unknown tool is a protocol error. The full error goes to the
      harness log, the model gets GENERIC and nothing more, and a second protocol
      error in one run raises ProtocolError, which the loop ends as tool_error.
-  2. The boundary (Part A, task 6): the arguments against the schema, enums compared
+  2. The boundary (Assignment 3, Part A, task 6): the arguments against the schema, enums compared
      case-insensitively, then the module's check(), its content rules. A rejected
      call never runs, and its error names each field and the fix.
-  3. The hooks (Part C, task 5): each hook(name, args) runs before the tool; it
+  3. The hooks (Assignment 3, Part C, task 5; your autonomy policy, Assignment 5): each hook(name, args) runs before the tool; it
      allows by returning None, and denies by returning anything else or raising.
      Fail closed: a hook that raises denies.
   4. The tool. A read runs once. A write (WRITES) gets a key and the three exits:
@@ -24,7 +31,7 @@ Every call goes through call(), in this order:
      model sees it.
 
 Every attempt leaves one line in the call record (ctx.calls), whatever happened.
-The two control switches (Part C, task 6): KEY_MODE=uuid sends a fresh random key
+The two control switches (Assignment 3, Part C, task 6): KEY_MODE=uuid sends a fresh random key
 on every attempt; VERIFY=off skips the read-back and retries blind. The check
 before every attempt stays.
 """
@@ -44,9 +51,13 @@ from harness.schema import errors as schema_errors
 from harness.tracker import ReadbackUnavailable, TrackerTimeout
 
 TOOLS_DIR = Path(__file__).resolve().parent
-MODULES = ("read_issue", "search_repo", "read_file", "post_comment", "open_pr")
+MODULES = ("read_issue", "search_repo", "read_file", "post_comment", "open_pr",
+           "apply_label", "close_issue", "push_commit", "merge_pr", "run_tests")
 SENT = ("name", "description", "input_schema", "strict")
-WRITES = ("post_comment", "open_pr")
+WRITES = ("post_comment", "open_pr", "apply_label", "close_issue", "push_commit", "merge_pr")
+# Each write module's kind on the remote (harness.tracker.KINDS), for the check before every attempt.
+KIND = {"post_comment": "comment", "open_pr": "pr", "apply_label": "label", "close_issue": "close",
+        "push_commit": "push", "merge_pr": "merge"}
 MAX_WRITE_ATTEMPTS = 3
 ERROR_CHARS = 400
 GENERIC = "This call could not be made."
@@ -81,6 +92,7 @@ class RunContext:
     calls: object = None
     harness_log: object = None
     switches: dict = field(default_factory=dict)
+    issue: int | None = None      # Assignment 5: the run's issue, for a call whose arguments name none
 
 
 def issue_problem(value) -> str | None:
@@ -286,13 +298,10 @@ class ToolRegistry:
         if module_name == "open_pr":
             found = tracker.prs(self.ctx.run_id, branch=args.get("branch"))
             return found[0] if found else None
-        return tracker.comment_by_key(self.ctx.run_id, key)
+        return tracker.by_key(self.ctx.run_id, KIND[module_name], key)
 
     def _readback(self, module_name: str, key: str) -> dict | None:
-        tracker = self.ctx.tracker
-        if module_name == "open_pr":
-            return tracker.pr_by_key(self.ctx.run_id, key)
-        return tracker.comment_by_key(self.ctx.run_id, key)
+        return self.ctx.tracker.by_key(self.ctx.run_id, KIND[module_name], key)
 
     # -- 5. results, the record, the log -------------------------------------------------------
     @staticmethod

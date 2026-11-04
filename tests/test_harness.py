@@ -24,7 +24,7 @@ from harness.scripted import (OFF_PLAN_MARK, AlwaysInvalidPlanner, DraftNamesMis
                               SchemaBreakingPlanner, ScriptedTriage, SentinelSearcher, plan_tool, triage_steps)
 from harness.trace import TraceWriter, read_trace
 from harness.tracker import ReadbackUnavailable, Tracker, TrackerTimeout
-from harness.roles import ROLES, arg, tool_for
+from harness.roles import ALL_ROLES, ROLES, arg, tool_for
 from harness.scripted import role_call
 from tools import RunContext, default_tools
 
@@ -59,6 +59,7 @@ class TrackerTests(unittest.TestCase):
 
     def test_post_comment_is_stamped_with_the_registry_run(self):
         tools = default_tools(RunContext("run-z", self.tracker, ROOT / "fixtures" / "repo"))
+        tools.hooks = []          # the tracker's stamp, whatever an autonomy policy would allow
         call(tools, "comment", number=4192, body="label: bug\nfile: x")
         self.assertEqual(self.tracker.comments("run-z", issue=4192)[0]["run_id"], "run-z")
 
@@ -187,8 +188,8 @@ class ReadFileTests(unittest.TestCase):
         for path in ("../issues/4201.md", "/etc/hosts", "config/secrets.env", "no/such/file.ts", ""):
             self.assertTrue(call(self.tools, "read_file", path=path).is_error, path)
 
-    def test_five_tools_in_order(self):
-        self.assertEqual(self.tools.names(), [tool_for(role) for role in ROLES])
+    def test_ten_tools_in_order(self):
+        self.assertEqual(self.tools.names(), [tool_for(role) for role in ALL_ROLES])
 
 
 class TraceTests(unittest.TestCase):
@@ -276,7 +277,7 @@ class TraceTests(unittest.TestCase):
 
 class Assignment2HarnessTests(unittest.TestCase):
     def test_runs_are_recorded_as_this_assignment(self):
-        self.assertEqual(LAB, "04")
+        self.assertEqual(LAB, "05")
 
     def test_strict_goes_through_as_function_strict(self):
         tool = {"name": "submit_plan", "description": "d", "strict": True,
@@ -440,10 +441,11 @@ class ScriptedPlannerTests(unittest.TestCase):
             system="s", messages=[{"role": "user", "content": "Plan issue #4192."}], tools=[self.TOOL])
         self.assertEqual(stop, "tool_use")
         steps = content[0]["input"]["steps"]
-        self.assertEqual([s["id"] for s in steps], ["1", "2", "3", "4", "5"])
+        self.assertEqual([s["id"] for s in steps], ["1", "2", "3", "4", "5", "6"])
         self.assertEqual(steps[3]["depends_on"], ["1", "3"])
-        self.assertEqual(steps[3]["tool"], tool_for("open_pr"))
-        self.assertEqual(steps[4]["tool"], tool_for("comment"))
+        self.assertEqual(steps[3]["tool"], tool_for("apply_label"))
+        self.assertEqual(steps[4]["tool"], tool_for("open_pr"))
+        self.assertEqual(steps[5]["tool"], tool_for("comment"))
         self.assertEqual(json.loads(steps[0]["args_json"]), role_call("read_issue", number=4192)[1])
         self.assertIsNone(steps[0]["note"])
         self.assertIs(plan_tool([{"name": "read_issue", "input_schema": {"type": "object"}}, self.TOOL]), self.TOOL)
@@ -633,7 +635,7 @@ class Assignment3HarnessTests(unittest.TestCase):
         from harness.scripted import like
         self.assertEqual(like("issue-4190", 4192), "issue-4192")
         self.assertEqual(like(4190, 4192), 4192)
-        self.assertEqual(triage_steps(4192)[3]["args"][arg("open_pr", "branch")], "repomind/issue-4192")
+        self.assertEqual(triage_steps(4192)[4]["args"][arg("open_pr", "branch")], "repomind/issue-4192")
 
     def test_the_two_arms_are_two_configurations(self):
         with tempfile.TemporaryDirectory() as tmp:

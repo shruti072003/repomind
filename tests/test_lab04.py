@@ -2,7 +2,7 @@
 tracker's commit hook, the resume line, the two new events, how the runner numbers
 plan steps for run.py --die-after-step and --die-during-step, and Part F's request
 record. They spend no tokens, never kill this process, and keep passing once your
-state/ is written."""
+state/ and your autonomy policy are written."""
 
 from __future__ import annotations
 
@@ -125,6 +125,7 @@ class StepNumberTests(unittest.TestCase):
         settings = load_settings(ROOT / "settings.yaml")
         t = tracker(tmp)
         tools = default_tools(RunContext(run_id="run-a", tracker=t, repo_root=ROOT / "fixtures" / "repo"))
+        tools.hooks = []          # the runner's step numbers and kills, whatever an autonomy policy would allow
         client = ModelClient(ScriptedTriage(), PriceSheet(ROOT / "pricing.yaml"))
         trace = TraceWriter(Path(tmp) / "t.jsonl", "run-a", {})
         return WayContext("run-a", 4201, client, tools, trace, t, settings, ROOT, runs_dir=Path(tmp), die=die)

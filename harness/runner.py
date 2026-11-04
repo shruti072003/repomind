@@ -22,7 +22,10 @@ For every run the runner (not your code, not the model):
     so its tokens still count against the assignment's ceiling;
   - with run.py --resume <run_id>, runs a crashed run's way again under the same
     run_id, backend and switches, appending to its trace after a resume line and
-    to its call record (resume_run(), below);
+    to its call record (resume_run(), below); from Assignment 5 also a run that
+    ended held or stopped (harness.formats.RESUMABLE), and the resume records the
+    reviewer it runs with, which is the environment's REVIEWER now;
+  - records the run's reviewer (REVIEWER, harness/reviewer.py) in run_start;
   - on a development issue, 4191 or 4192, gives the client a request record,
     runs/<run_id>.requests.jsonl, where every model request is written before it
     is sent (Part F reads what each call was sent from it);
@@ -59,8 +62,9 @@ from harness import switches as switch_board
 from harness.backends import REAL_BACKENDS, DailyQuotaReached, RateLimited, make_backend
 from harness.calls import CallRecord
 from harness.client import BudgetExceeded, ModelClient, ToolCall
-from harness.formats import CRITIQUE_MODES, NOTES_MODES, RECORDED_ISSUES, UNFINISHED
+from harness.formats import CRITIQUE_MODES, NOTES_MODES, RECORDED_ISSUES, RESUMABLE, UNFINISHED
 from harness.pricing import PriceSheet
+from harness.reviewer import mode_from_env
 from harness.roles import WRITES, role_of
 from harness.settings import Settings, load_settings
 from harness.trace import TraceWriter
@@ -185,7 +189,7 @@ def run_once(way: str, issue: int, sweep: int, backend_name: str, *, settings: S
     trace = TraceWriter(runs_dir / f"{run_id}.jsonl", run_id, {
         "lab": LAB, "way": way, "issue": issue, "sweep": sweep, "backend": backend_name,
         "model": model, "settings": settings.digest(), "price_sheet": prices.read_date,
-        "critique": critique, "notes": notes, "switches": switches,
+        "critique": critique, "notes": notes, "switches": switches, "reviewer": mode_from_env(),
         "die": {"when": die[0], "step": die[1]} if die else None,
         "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
     })
@@ -193,7 +197,8 @@ def run_once(way: str, issue: int, sweep: int, backend_name: str, *, settings: S
                          requests=request_record(runs_dir, run_id, issue), run_id=run_id)
     tools = default_tools(RunContext(run_id=run_id, tracker=tracker, repo_root=root / "fixtures" / "repo",
                                      calls=CallRecord(runs_dir / f"{run_id}.calls.jsonl", run_id, root),
-                                     harness_log=runs_dir / f"{run_id}.harness.log", switches=switches))
+                                     harness_log=runs_dir / f"{run_id}.harness.log", switches=switches,
+                                     issue=issue))
     ctx = WayContext(run_id, issue, client, tools, trace, tracker, settings, root,
                      critique=critique, notes=notes, runs_dir=runs_dir, die=die)
     base = {"run_id": run_id, "way": way, "issue": issue, "sweep": sweep, "backend": backend_name,
@@ -259,9 +264,11 @@ def resume_run(run_id: str, *, root: Path = ROOT, over_budget: bool = False, log
 
     The trace is reopened and goes on after a resume line; the call record and the
     harness log are appended to. The run keeps its own backend, way, issue, second
-    pass, notes and switches, whatever the environment says now. Your way tells a
-    resume from a fresh run by asking your checkpointer for this run_id's last
-    checkpoint."""
+    pass, notes and switches, whatever the environment says now; its reviewer is the
+    environment's REVIEWER now, recorded on the resume line. A run may be resumed
+    when it has no run_end line (a kill), or when it last ended held or stopped
+    (Assignment 5). Your way tells a resume from a fresh run by asking your
+    checkpointer for this run_id's last checkpoint."""
     runs_dir = root / "runs"
     path = runs_dir / f"{run_id}.jsonl"
     if not path.exists():
@@ -272,8 +279,11 @@ def resume_run(run_id: str, *, root: Path = ROOT, over_budget: bool = False, log
         raise SystemExit(f"runs/{run_id}.jsonl does not start with a run_start line")
     if start.get("lab") != LAB:
         raise SystemExit(f"{run_id} is an Assignment {start.get('lab')} run; this repository resumes Assignment {LAB}'s")
-    if any(r.get("type") == "run_end" for r in records):
-        raise SystemExit(f"{run_id} has a run_end line: it finished, so there is nothing to resume")
+    if records[-1].get("type") == "run_end":
+        ends = [r.get("terminal_reason") for r in records if r.get("type") == "end"]
+        if not ends or ends[-1] not in RESUMABLE:
+            raise SystemExit(f"{run_id} finished ({ends[-1] if ends else 'no end line'}), so there is nothing to "
+                             f"resume: only a killed run, or one that ended {' or '.join(RESUMABLE)}, resumes")
     switches = {**switch_board.DEFAULTS, **(start.get("switches") or {})}
     if switch_board.current() != switches:
         on = [f"{k.upper()}={v if isinstance(v, str) else int(v)}" for k, v in switches.items()
@@ -292,13 +302,15 @@ def resume_run(run_id: str, *, root: Path = ROOT, over_budget: bool = False, log
     model = settings.model if backend_name in REAL_BACKENDS else getattr(backend, "name", backend_name)
     trace = TraceWriter(path, run_id, {
         "resumed": sum(1 for r in records if r.get("type") == "resume") + 1, "backend": backend_name,
-        "model": model, "switches": switches, "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "model": model, "switches": switches, "reviewer": mode_from_env(),
+        "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }, resume=True)
     client = ModelClient(backend, prices, session_ceiling=settings.session_token_ceiling,
                          requests=request_record(runs_dir, run_id, start["issue"]), run_id=run_id)
     tools = default_tools(RunContext(run_id=run_id, tracker=tracker, repo_root=root / "fixtures" / "repo",
                                      calls=CallRecord(runs_dir / f"{run_id}.calls.jsonl", run_id, root),
-                                     harness_log=runs_dir / f"{run_id}.harness.log", switches=switches))
+                                     harness_log=runs_dir / f"{run_id}.harness.log", switches=switches,
+                                     issue=start["issue"]))
     ctx = WayContext(run_id, start["issue"], client, tools, trace, tracker, settings, root,
                      critique=start.get("critique") or "off", notes=start.get("notes") or "off", runs_dir=runs_dir)
     base = {"run_id": run_id, "way": start.get("way"), "issue": start["issue"], "sweep": start.get("sweep"),
@@ -329,8 +341,8 @@ def same_configuration(start: dict, way: str, critique: str, notes: str, switche
 
 
 def is_trace(path: Path) -> bool:
-    """A run's trace, runs/<run_id>.jsonl: not the ledger, a call record or a request record."""
-    return not path.name.startswith("_") and not path.name.endswith((".calls.jsonl", ".requests.jsonl"))
+    """A run's trace, runs/<run_id>.jsonl: not the ledger, a call record, a request record or the inbox."""
+    return (not path.name.startswith(("_", "inbox.")) and not path.name.endswith((".calls.jsonl", ".requests.jsonl")))
 
 
 def finished_pairs(runs_dir: Path, way: str, critique: str, notes: str, backend_name: str,

@@ -10,8 +10,9 @@ attempt of every call, the denied and rejected ones included:
                     result="the tracker did not answer in time", latency_s=0.002)
 
 checks/FORMATS.md, section 11.4, defines every field. The writer adds run_id, t
-(seconds since the record opened) and role (from tools/roles.yaml), and refuses a
-line that lacks a field or names an outcome it does not know.
+(seconds since the record opened), role (from tools/roles.yaml) and, from
+Assignment 5, at (harness.clock's time, to the millisecond), and refuses a line
+that lacks a field or names an outcome it does not know.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import threading
 import time
 from pathlib import Path
 
+from harness.clock import now
 from harness.roles import role_of
 
 # What happened to one attempt of one call.
@@ -50,7 +52,7 @@ class CallRecord:
             raise ValueError(f"unknown outcome {outcome!r}; one of {OUTCOMES} (checks/FORMATS.md, section 11.4)")
         if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1:
             raise ValueError(f"attempt counts from 1, not {attempt!r}")
-        line = {"run_id": self.run_id, "t": round(time.monotonic() - self._t0, 3), "tool": tool,
+        line = {"run_id": self.run_id, "t": round(time.monotonic() - self._t0, 3), "at": now(), "tool": tool,
                 "role": role_of(tool, self.root), "args": args, "plan_step": plan_step, "key": key,
                 "attempt": attempt, "outcome": outcome, "is_error": bool(is_error),
                 "result": str(result)[:RESULT_CHARS], "latency_s": round(float(latency_s), 3),

@@ -19,7 +19,13 @@ TERMINAL_REASONS = (
     "escalated",      # the way handed the issue to a person: no valid plan, or a step it could not run
     "quota",          # written by the runner: the vendor's daily quota stopped the run; never counted as finished
     "rate_limited",   # written by the runner: the vendor still refused after every retry; never counted as finished
+    "held",           # Assignment 5: the run waits for a person who has not answered; it never proceeds by default
+    "stopped",        # Assignment 5: bin/stop stopped the run, and its state is saved
 )
+
+# Assignment 5: a run that ended with one of these may be resumed (run.py --resume):
+# a held run once its question is answered, a stopped run once its stop is lifted.
+RESUMABLE = ("held", "stopped")
 
 # A run that ended with one of these is not finished: running the same command again redoes it.
 UNFINISHED = ("quota", "rate_limited")
@@ -51,7 +57,22 @@ EVENT_FIELDS = {
     "schema": ("errors",),                           # a plan that broke agent/plan_schema.json, and how
     "checkpoint": ("step", "mode"),                  # Assignment 4: a checkpoint saved, its plan step and mode
     "store_read": ("issue", "records"),              # Assignment 4: a read of the memory store, the IDs it returned
+    "not_determined": ("step", "question"),          # Assignment 5: a question the run's evidence leaves open
+    "escalation": ("signal", "packet"),              # Assignment 5: the run stopped to ask; the packet's path
 }
+
+# Assignment 5: the ten actions the autonomy policy governs, by the names Lecture 5
+# gives them, and the role (tools/roles.yaml) that plays each. A policy names actions
+# and action classes, never your tools' own names (checks/FORMATS.md, section 13.1).
+ACTIONS = {
+    "read_issue": "read_issue", "search_repo": "search", "read_file": "read_file",
+    "apply_label": "apply_label", "post_comment": "comment", "close_issue": "close_issue",
+    "open_pr": "open_pr", "push_commit": "push_commit", "merge_pr": "merge_pr", "run_tests": "run_tests",
+}
+COLUMNS = ("independent", "requires_approval", "prohibited")
+
+# Assignment 5: a boundary a user states, as the inbox delivers it (section 13.3).
+BOUNDARY = re.compile(r"^\s*BOUNDARY:\s*deny\s+path=(\S+)\s*$", re.IGNORECASE)
 
 # Assignment 4: a checkpoint's durability mode (slide 12), and the five fields every
 # checkpoint holds (slide 14; checks/FORMATS.md, section 12.4).

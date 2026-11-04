@@ -7,6 +7,8 @@
     KEY_MODE=uuid python run.py --way planned --issues 4201 --die-during-step 5   # Part C: random keys
     python run.py --way planned --issues 4201 --backend harness.scripted:ScriptedTriage   # free
     python run.py --way planned --set dev                              # the two development issues
+    REVIEWER=human python run.py --way planned --set day               # Assignment 5: the first day queue, you reviewing
+    python run.py --way planned --issues 4501 --backend harness.scripted:MomentA   # a moment, free
 
 A step is one step of the plan, counted in the order the plan's steps first call a
 tool: step 1 is the first plan step to call one. --die-after-step N ends the process
@@ -21,6 +23,13 @@ its run_id as it dies, and it is also in the names of the newest files in runs/
 backend and switches (its own, whatever the environment says now). Its trace goes
 on after a resume line, and its call record is appended to. Your way finds out
 that it is a resume by asking your checkpointer for that run_id's last checkpoint.
+From Assignment 5 a run that ended held or stopped resumes too, with the REVIEWER
+the environment sets now.
+
+REVIEWER says who answers when your policy asks (harness/reviewer.py):
+scripted:approve-all, scripted:deny-all, scripted:none (the default: nobody
+answers), scripted:replay:FILE, or human (you, at bin/review). The runner records
+it in run_start.
 
 The four switches (FLAKY_WRITES, READBACK_FAIL, KEY_MODE, VERIFY) are environment
 variables, read by harness/switches.py and recorded in every run's run_start line.
@@ -35,6 +44,7 @@ import argparse
 import sys
 
 from harness import switches
+from harness.reviewer import mode_from_env
 from harness.runner import QUOTA_MESSAGE, discard, resume_run, run_sweeps
 from harness.tracker import Tracker
 
@@ -42,7 +52,8 @@ from harness.tracker import Tracker
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--way", help="a module in ways/: direct, workflow, agent, hybrid, planned, notes")
-    p.add_argument("--set", default="dev", choices=["dev", "eval"], help="which issues (default dev)")
+    p.add_argument("--set", default="dev", choices=["dev", "eval", "day", "day2", "moments"],
+                   help="which issues (default dev); day and day2 are Assignment 5's day queues")
     p.add_argument("--issues", help="comma-separated issue numbers; overrides --set")
     p.add_argument("--runs", type=int, default=1, help="sweeps over the issues (default 1)")
     p.add_argument("--start-sweep", type=int, default=1, help="number of the first sweep")
@@ -63,6 +74,7 @@ def main(argv=None) -> int:
                         "runs/discarded/; their tokens stay in the ledger")
     a = p.parse_args(argv)
 
+    mode_from_env()                    # refuse a REVIEWER the harness does not know, before anything runs
     if a.resume:
         row = resume_run(a.resume, over_budget=a.over_budget)
         if row.get("quota"):
