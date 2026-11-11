@@ -24,6 +24,7 @@ Removals are logged like additions.
 - **Constrained:** a crashed run to resume, never restart; what is remembered to what a person stated or RepoMind derived, each with its source
 
 ## Assignment 5
-- **Added:** an autonomy policy in three columns, enforced by a pre-call hook outside the model's context, with a boundary a person states becoming a rule; an approval screen and a decisions log; escalation on four named signals, with a packet, a hold and a cap per day; a stop that notifies, takes effect at the next call and resumes; rollback through the remote's compensations; the disclosure line on every comment
-- **Removed:** autonomous merge (merge_pr is prohibited), and every write to main, to a branch RepoMind did not create, or to an issue a person opened by closing it; reading secrets
-- **Constrained:** push_commit and post_comment by circumstance (a push only to the run's own branch, after approval; a comment on an active thread only after approval); every comment to carry the disclosure line, and every write to be filled before it reaches the remote or a reviewer
+- **Added:** an autonomy policy in three columns, enforced by the pre-call hook; boundaries a user states, kept as rules; a reviewer screen of facts and a dry run; a decisions log; an escalation on four named signals, with a packet, a hold and a daily cap; a live-run notification and a stop; rollback by the remote's compensations; a disclosure line on every comment
+- **Removed:** autonomous merge; pushes to a protected branch
+- **Constrained:** push_commit and post_comment by circumstance; every gated call to a person's answer, and no answer to a hold
+

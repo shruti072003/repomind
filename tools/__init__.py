@@ -1,5 +1,7 @@
-"""RepoMind's tools, and the registry that runs them: Assignment 3's working solution,
-with Assignment 5's five new tools registered.
+"""RepoMind's tools, and the registry that runs them. Assignment 5's working solution:
+the registry runs policy/hook.py's PolicyHook before every call.
+
+Assignment 3's working solution, with Assignment 5's five new tools registered.
 
 Assignment 5 adds five tools, the course's: apply_label (issues_label),
 close_issue (issues_close), push_commit (branches_push), merge_pr (pulls_merge) and
@@ -16,10 +18,10 @@ Every call goes through call(), in this order:
   1. Protocol: an unknown tool is a protocol error. The full error goes to the
      harness log, the model gets GENERIC and nothing more, and a second protocol
      error in one run raises ProtocolError, which the loop ends as tool_error.
-  2. The boundary (Assignment 3, Part A, task 6): the arguments against the schema, enums compared
+  2. The boundary (Part A, task 6): the arguments against the schema, enums compared
      case-insensitively, then the module's check(), its content rules. A rejected
      call never runs, and its error names each field and the fix.
-  3. The hooks (Assignment 3, Part C, task 5; your autonomy policy, Assignment 5): each hook(name, args) runs before the tool; it
+  3. The hooks (Part C, task 5): each hook(name, args) runs before the tool; it
      allows by returning None, and denies by returning anything else or raising.
      Fail closed: a hook that raises denies.
   4. The tool. A read runs once. A write (WRITES) gets a key and the three exits:
@@ -31,7 +33,7 @@ Every call goes through call(), in this order:
      model sees it.
 
 Every attempt leaves one line in the call record (ctx.calls), whatever happened.
-The two control switches (Assignment 3, Part C, task 6): KEY_MODE=uuid sends a fresh random key
+The two control switches (Part C, task 6): KEY_MODE=uuid sends a fresh random key
 on every attempt; VERIFY=off skips the read-back and retries blind. The check
 before every attempt stays.
 """
@@ -130,8 +132,7 @@ def render(definition: dict) -> str:
 
 
 def allow_all(name: str, tool_input: dict) -> None:
-    """The starter's hook, which allowed every call. Kept for tests that need no policy;
-    the registry now runs policy.hook.PolicyHook (Assignment 5)."""
+    """The reference's own hook: it allows every call. What matters is where it runs."""
     return None
 
 
@@ -141,11 +142,9 @@ def load_definition(module: str) -> dict:
 
 class ToolRegistry:
     def __init__(self, ctx: RunContext, modules=MODULES):
-        from policy.hook import PolicyHook   # Assignment 5: the autonomy policy, outside the context window
-
         self.ctx = ctx
-        self.policy = PolicyHook(ctx)        # the way reads self.policy.last to learn why a call was refused
-        self.hooks: list = [self.policy]
+        from policy.hook import PolicyHook       # Assignment 5: the autonomy policy, before every call
+        self.hooks: list = [PolicyHook(ctx)]
         self.protocol_errors = 0
         self._tools: dict[str, tuple[str, dict, object]] = {}
         for module in modules:

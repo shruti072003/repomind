@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from harness import ROOT
+from harness import LAB, ROOT
 from harness.clock import now, parse, seconds_between
 from harness.facts import FIELDS
 from harness.formats import ACTIONS, BOUNDARY, RESUMABLE, TERMINAL_REASONS
@@ -256,7 +256,7 @@ class ResumeTests(unittest.TestCase):
 
     def write(self, root: Path, run_id: str, ending: str) -> None:
         trace = TraceWriter(root / "runs" / f"{run_id}.jsonl", run_id, {
-            "lab": "05", "way": "direct", "issue": 4192, "sweep": 1, "backend": "harness.scripted:ScriptedTriage",
+            "lab": LAB, "way": "direct", "issue": 4192, "sweep": 1, "backend": "harness.scripted:ScriptedTriage",
             "critique": "off", "notes": "off", "switches": {}})
         trace.end(ending, detail="test")
         trace.run_end({"total_tokens": 0}, None)

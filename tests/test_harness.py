@@ -277,7 +277,7 @@ class TraceTests(unittest.TestCase):
 
 class Assignment2HarnessTests(unittest.TestCase):
     def test_runs_are_recorded_as_this_assignment(self):
-        self.assertEqual(LAB, "05")
+        self.assertEqual(LAB, "06")
 
     def test_strict_goes_through_as_function_strict(self):
         tool = {"name": "submit_plan", "description": "d", "strict": True,

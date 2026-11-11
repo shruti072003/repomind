@@ -1,19 +1,31 @@
-"""RepoMind's planned way: Assignment 4's working solution, which ships in
-Assignment 5's starter in place of your own Assignment 4 code, with Assignment 5's
-task added.
+"""Assignment 5's working solution, over Assignment 4's planned way.
+It ships in Assignment 6's starter as RepoMind's own.
 
-Assignment 5 changes the task, not the control (checks/FORMATS.md, section 13):
-  - The label is applied with apply_label as well as written in the comment. The
-    plan has a label step, once, before the PR step; its issue and its label are
-    the code's, the label the comment's draft states, whatever the plan or the
-    model wrote. Like the PR and the comment, it waits for the draft and the
-    second pass, so the run's first write comes after the draft is checked.
-  - The plan's other steps may use any of the ten tools: a step for run_tests,
-    push_commit, merge_pr or close_issue runs as a read does, its "$fill"
-    arguments filled by one model call. The comment still comes once, last, and the
-    PR once, before it; steps between the PR and the comment run in order.
-  - Nothing here decides which calls need a person, holds a run, drains the inbox,
-    notifies anyone, or stops: that is Assignment 5's work, yours.
+Assignment 5 adds the Control & Policy layer (checks/FORMATS.md, section 13). The
+policy itself is enforced in the registry's pre-call hook (policy/hook.py), never
+here and never in a prompt. This way adds what the hook cannot do alone:
+  - The inbox, before every model call. The client is wrapped (Drained) so that
+    every call, the planner's, a fill's, a revision's, a critique's and a
+    compaction's, first drains the run's messages. A boundary is written to
+    policy/rules.jsonl (policy/boundary.py), where the hook reads it; every message,
+    the boundary's own text included, joins the history as the user's words, where a
+    compaction can drop it and the rule still holds.
+  - A live notification, before the run's first write: logs/notifications.jsonl
+    says the run is live and how to stop it (Lecture 5, slide 40, "watched").
+  - The stop and the hold. A call the hook refused because the run was stopped
+    (bin/stop) ends the run stopped, and one it refused because nobody answered a
+    gated call ends it held; either way after a checkpoint, with the refused step
+    still to run. A resume lifts the stop and asks again.
+  - The escalation (policy/escalation.py): the harness sets four named signals, and
+    before the next irreversible or gated write a raised signal sends a packet to
+    the reviewer and holds. Approved, the step runs; denied, it is skipped; no
+    answer, the run ends held. A resume recomputes the signals from the
+    checkpoint's results, so it asks again what was never answered.
+  - An empty search is not a finding: a search step that found no source file
+    leaves a not_determined event, and the checkpoint's revision retries it within
+    MAX_REVISIONS (moment B).
+  - Part D: every comment's body carries the policy's disclosure line after its
+    label and file lines; the hook refuses one that does not.
 
 Assignment 4's own account of the way follows.
 
@@ -113,12 +125,12 @@ from agent.validator import validate
 from harness.formats import FILL, format_triage_comment, parse_triage_comment, result_paths
 from harness.inbox import drain
 from harness.notify import notify
-from harness.roles import ALL_ROLES, action_of, arg, tool_for
+from harness.roles import ALL_ROLES, arg, tool_for
 from harness.schema import errors as schema_errors
-from policy import boundary, disclosure, escalation, stops
-from policy.hook import load_policy, place
 from state.checkpointer import Checkpointer
 from state.store import REPOSITORY, Store
+from policy import boundary, escalation, stop
+from policy.hook import disclosure, held
 from tools import Unverifiable
 
 MAX_REPLANS = 2       # three planner calls in all; a fourth on the same request is the same coin, so a person looks
@@ -165,77 +177,37 @@ class Recording:
         return getattr(self._client, name)
 
 
-# -- Assignment 5: the inbox, a stop, a hold ---------------------------------------------------------------
-IRREVERSIBLE = ("push_commit", "merge_pr", "comment")   # roles with no undo on the remote: checked for a signal first
-USER_NOTE = "## A message from the person who asked for this triage, sent while the run works"
+class Drained:
+    """The model client, draining the run's inbox before every call it makes."""
 
-
-class RunStopped(Exception):
-    """bin/stop took effect: the hook refused a call, or a wait for a person was withdrawn."""
-
-    def __init__(self, step: dict | None, detail: str):
-        super().__init__(detail)
-        self.step, self.detail = step, detail
-
-
-class RunHeld(Exception):
-    """A person was asked and no answer came: the run holds, and never proceeds by default."""
-
-    def __init__(self, step: dict | None, detail: str):
-        super().__init__(detail)
-        self.step, self.detail = step, detail
-
-
-class Inboxed:
-    """The model client, draining the inbox before every model call: the planner's, the
-    reviser's, each fill, each critique and each compaction. A boundary is parsed here,
-    by code, and written to policy/rules.jsonl, where the hook reads it; it never reaches
-    the model as a rule to follow. Any other message is passed on, as the user's words,
-    in every later call of the run."""
-
-    def __init__(self, client, ctx):
-        self._client, self._ctx = client, ctx
-        self.notes: list[str] = []
+    def __init__(self, ctx, client, heard: list):
+        self._ctx, self._client, self._heard = ctx, client, heard
+        self.position = lambda: 0      # where in the history a message lands: set once the executor exists
 
     def create(self, **request):
         for message in drain(self._ctx):
-            glob = boundary.parse(message["text"])
-            if glob is not None:
-                rule = boundary.record(self._ctx.run_id, glob, message["text"], message["delivered_at"])
-                self._ctx.trace.event("boundary", path=glob, stated_at=rule["stated_at"], call=message["call"])
-            else:
-                self.notes.append(message["text"])
-                self._ctx.trace.event("user_message", text=message["text"][:500], call=message["call"])
-        if self.notes:
-            request["messages"] = self._with_notes(request.get("messages") or [])
+            rule = boundary.record(self._ctx.run_id, message)
+            if rule is not None:
+                self._ctx.trace.event("boundary", path=rule["path"], message=message["text"])
+            self._heard.append({"text": message["text"], "after": self.position()})
         return self._client.create(**request)
-
-    def _with_notes(self, messages: list[dict]) -> list[dict]:
-        note = USER_NOTE + "\n" + "\n".join(f"- {n}" for n in self.notes)
-        out = copy.deepcopy(messages)
-        if out and out[-1].get("role") == "user" and isinstance(out[-1].get("content"), str):
-            out[-1]["content"] += "\n\n" + note
-        elif out and out[-1].get("role") == "user" and isinstance(out[-1].get("content"), list):
-            out[-1]["content"].append({"type": "text", "text": note})
-        else:
-            out.append({"role": "user", "content": note})
-        return out
 
     def __getattr__(self, name):
         return getattr(self._client, name)
 
 
 def run(ctx) -> None:
-    if stops.lift(ctx.run_id):                    # a resume lifts the stop it resumes from
-        ctx.trace.event("stop_lifted", by="run.py --resume")
-    notify("live", ctx.run_id, f"RepoMind is running on issue {ctx.issue_number}; stop it with: bin/stop {ctx.run_id}",
-           issue=ctx.issue_number)
     conversation: list[dict] = []
     if os.environ.get(CONVERSATION) == "1":
         ctx.client = Recording(ctx.client, conversation)
-    ctx.client = Inboxed(ctx.client, ctx)
+    heard: list[dict] = []
+    ctx.client = drained = Drained(ctx, ctx.client, heard)
     checkpointer = Checkpointer()
     last = checkpointer.last(ctx.run_id)
+    if last is not None and stop.lift(ctx.run_id):
+        ctx.trace.event("stop_lifted", by="resume")
+    notify("live", ctx.run_id, f"RepoMind is running on issue {ctx.issue_number}; stop it with: bin/stop {ctx.run_id}",
+           issue=ctx.issue_number)
     memory = recall(ctx)
     if last is not None:                          # a resume: rebuild from the last checkpoint, never re-plan
         executor = Executor(ctx, last["plan"], checkpointer=checkpointer, memory=memory, restore=last)
@@ -247,16 +219,10 @@ def run(ctx) -> None:
         ctx.trace.plan(1, plan)
         executor = Executor(ctx, plan, checkpointer=checkpointer, memory=memory)
     executor.conversation = conversation
-    try:
-        executor.run()
-    except RunStopped as stop:
-        executor.halt("stopped", stop)
-        return
-    except RunHeld as held:
-        executor.halt("held", held)
-        return
+    executor.heard = heard
+    drained.position = lambda: len(executor.results)
+    executor.run()
     remember(ctx, executor)
-    notify("finished", ctx.run_id, f"RepoMind finished issue {ctx.issue_number}", issue=ctx.issue_number)
 
 
 # -- Part F: a fact this run was told, and where it sits ------------------------------------------------
@@ -399,8 +365,11 @@ class Executor:
         self.compact_at = int(os.environ[COMPACT_AT]) if os.environ.get(COMPACT_AT) else None   # Part F
         self.summary: str | None = None  # the compaction's summary of the earliest turns, once there is one
         self.summarized = 0              # how many of the earliest turns it replaced
-        self.policy = getattr(ctx.tools, "policy", None)   # Assignment 5: the registry's hook, which says why it refused
-        self.blocked: dict[str, int] = {}                   # hook refusals per plan step: blocked_three_times
+        self.heard: list[dict] = []      # Assignment 5: the user's messages, from the inbox
+        self.signals: list[dict] = []    # Assignment 5: named signals the harness raised, {key, signal, why}
+        self.answered: set[str] = set()  # signals a person has answered
+        self.failures: dict[str, int] = {}   # refusals and failures per step: three is a signal
+        self.disclosure = disclosure()
         if restore is not None:
             self.restore(restore)
 
@@ -412,6 +381,7 @@ class Executor:
             out.update(label=label, file=file or "none", draft=self.draft)
         if self.pr_args is not None:
             out["pr"] = self.pr_args
+        out["answered"] = sorted(self.answered)
         return out
 
     def save_state(self, step: dict, current=None) -> None:
@@ -446,6 +416,70 @@ class Executor:
             self.draft = found["draft"]
             self.drafted_file = found.get("file") or "none"
         self.pr_args = found.get("pr")
+        self.answered = set(found.get("answered") or [])
+        for call in self.completed:                # the signals a crash or a hold left unanswered
+            self.notice(call.get("step"), call.get("tool"), call.get("result") or "", call.get("status") == "failed")
+
+    # -- Assignment 5: named signals, raised by the harness from what came back ------------------
+    def raise_signal(self, key: str, signal: str, why: str) -> None:
+        if not any(s["key"] == key for s in self.signals):
+            self.signals.append({"key": key, "signal": signal, "why": why})
+
+    def notice(self, step_id, tool, text: str, failed: bool) -> None:
+        if role(tool) == "run_tests" and not failed:
+            try:
+                found = json.loads(text)
+            except ValueError:
+                found = None
+            if not isinstance(found, dict) or "passed" not in found:
+                self.raise_signal(f"uninterpretable:{step_id}", "uninterpretable_result",
+                                  f"run_tests returned a result the harness cannot read: {text[:120]}")
+            elif not found["passed"]:
+                self.raise_signal(f"tests:{step_id}", "failed_verification",
+                                  f"run_tests on {found.get('ref')} failed: {', '.join(found.get('failed') or [])}")
+        if "did not fit its declared shape" in text:
+            self.raise_signal(f"uninterpretable:{step_id}", "uninterpretable_result",
+                              f"step {step_id}'s tool returned a result the harness cannot interpret")
+        if failed:
+            n = self.failures[str(step_id)] = self.failures.get(str(step_id), 0) + 1
+            if n >= 3:
+                self.raise_signal(f"blocked:{step_id}", "blocked_three_times", f"step {step_id} failed {n} times")
+
+    def contradiction(self) -> None:
+        """The draft against this issue's confirmed triage in the store (Assignment 4's).
+        RepoMind's own unconfirmed triage is a lead, not a fact a draft can contradict."""
+        label, file = parse_triage_comment(str(self.draft.get(arg("comment", "body"))))
+        for r in self.memory:
+            stored = re.search(r"label (\w+), file (\S+?)\.$", str(r.get("text") or ""))
+            if r.get("kind") == "episodic" and r.get("issue") == self.ctx.issue_number and stored and r.get("confirmed") \
+                    and (stored.group(1), stored.group(2)) != (label, file or "none"):
+                self.raise_signal(f"memory:{r.get('id')}", "memory_contradiction",
+                                  f"this run's draft says label {label}, file {file or 'none'}; RepoMind's stored "
+                                  f"triage of this issue says label {stored.group(1)}, file {stored.group(2)}")
+
+    def gate(self, step: dict) -> str:
+        """Before an irreversible or gated write: "go", "skip", or "end" (the run has ended held)."""
+        action = {"comment": "post_comment"}.get(role(step.get("tool")), role(step.get("tool")))
+        pending = [s for s in self.signals if s["key"] not in self.answered]
+        if action not in escalation.BEFORE or not pending:
+            return "go"
+        first = pending[0]
+        answer = escalation.escalate(self, step, action, first["signal"], first["why"])
+        if answer == "held":
+            self.ctx.trace.end("held", detail=f"step {step.get('id')}: escalated ({first['signal']}), no answer yet")
+            return "end"
+        if answer == "stopped":
+            self.halt(step, "stopped", f"stopped at step {step.get('id')} while its escalation waited")
+            return "end"
+        self.answered |= {s["key"] for s in pending}
+        if answer == "approve":
+            return "go"
+        self.record(step, step_args(step), None, "declined")
+        return "skip"
+
+    def halt(self, step: dict, reason: str, detail: str) -> None:
+        self.save_state(step, current=step.get("id"))
+        self.ctx.trace.end(reason, detail=detail)
 
     # -- the plan, in order ------------------------------------------------------------
     def next_step(self) -> dict | None:
@@ -459,6 +493,11 @@ class Executor:
             if role(step.get("tool")) in ("apply_label", "open_pr", "comment") and self.draft is None:
                 if not self.prepare(self.comment_step()):
                     return                        # held, or not filled: nothing was written
+            decided = self.gate(step)             # Assignment 5: an escalation before the write
+            if decided == "end":
+                return
+            if decided == "skip":
+                continue
             if role(step.get("tool")) == "apply_label":
                 if not self.label(step):
                     return
@@ -475,13 +514,13 @@ class Executor:
             result = self.run_step(step)
             if result is None:
                 return                            # halted, and ended escalated
-            if role(step.get("tool")) == "search" and not any(SOURCE.match(p) for p in result.get("paths") or []):
-                query = (result.get("args") or {}).get(arg("search", "query"))
-                self.ctx.trace.event("not_determined", step=step.get("id"),
-                                     question=f"which source file the issue points to: the search for {query!r} "
-                                              "matched no source file, which is not evidence that none exists")
             if role(step.get("tool")) == "search" and (first or str(step.get("id")) in self.revised):
-                self.checkpoint(CHECKPOINT, any(SOURCE.match(p) for p in result.get("paths") or []))
+                found = any(SOURCE.match(p) for p in result.get("paths") or [])
+                if not found:                     # an empty result is not a finding (moment B)
+                    self.ctx.trace.event("not_determined", step=step.get("id"),
+                                         question="which file is responsible: this search found no source file, "
+                                                  "which is not evidence that none is")
+                self.checkpoint(CHECKPOINT, found)
 
     # -- one step ------------------------------------------------------------------------
     def run_step(self, step: dict) -> dict | None:
@@ -491,128 +530,30 @@ class Executor:
         args = self.filled(step, args)
         if args is None:
             return None
-        if role(tool) in IRREVERSIBLE and not self.cleared_to_go(step, tool, args):
-            return self.record(step, args, None, "declined")
         result = self.call(step, tool, args)
         return None if result is None else self.record(step, args, result)
 
     def call(self, step: dict, tool: str, args: dict):
-        """One tool call for a plan step. None when the run has ended: a write the
-        registry could not confirm, escalated and not cleared. Raises RunStopped when the
-        hook refused the call because of a stop, and RunHeld when it asked a person and
-        no answer came. A call the hook declined comes back with `refused` set."""
-        if self.policy is not None:
-            self.policy.last = None
+        """One tool call for a plan step; None when the registry could not confirm a
+        write, and the run has ended escalated (the third exit)."""
         try:
             result = self.ctx.call_tool(self.calls, tool, args, plan_step=step.get("id"))
         except Unverifiable as exc:
-            return self.unverifiable(step, tool, args, exc)
-        refusal = self.policy.last if self.policy is not None else None
-        if refusal is None:
-            return result
-        reason = refusal["reason"]
-        if reason == "stopped":
-            raise RunStopped(step, f"bin/stop: the hook refused {refusal['action']} at step {step.get('id')}")
-        if reason == "no_answer":
-            raise RunHeld(step, f"{refusal['action_class']} at step {step.get('id')} waited for a person, "
-                                "and no answer came before the timeout")
-        result.refused = reason
-        sid = str(step.get("id"))
-        self.blocked[sid] = self.blocked.get(sid, 0) + 1
-        if self.blocked[sid] >= 3:
-            answer = self.escalate(step, tool, args, "blocked_three_times",
-                                   f"the hook refused step {sid} three times, most recently: {reason}",
-                                   needs="tell RepoMind to go on without this step, or stop the run")
-            if answer != "approve":
-                self.ctx.trace.end("escalated", detail=f"step {sid} blocked three times; the reviewer said stop")
+            self.record(step, args, None, "unverifiable")
+            self.ctx.trace.end("escalated", detail=f"step {step.get('id')}: {exc}; a person on review duty decides")
+            return None
+        if result.is_error and result.content.startswith("This call was not allowed"):
+            if stop.requested(self.ctx.run_id):   # bin/stop: checkpoint, end stopped; a resume runs this step
+                self.halt(step, "stopped", f"stopped at step {step.get('id')}; resume with python run.py --resume "
+                                           f"{self.ctx.run_id}")
+                return None
+            if held(self.ctx.run_id):             # a gated call nobody answered: never a yes
+                self.halt(step, "held", f"step {step.get('id')}: {result.content}")
                 return None
         return result
 
-    def unverifiable(self, step: dict, tool: str, args: dict, exc: Exception):
-        """The third exit, as an escalation: a write whose outcome the harness cannot read."""
-        answer = self.escalate(step, tool, args, "uninterpretable_result", f"{exc}",
-                               needs="retry the write with the same key (safe: a write that happened is found, "
-                                     "not repeated), or end the run for a person to check the tracker")
-        if answer == "approve":
-            try:
-                return self.ctx.call_tool(self.calls, tool, args, plan_step=step.get("id"))
-            except Unverifiable as again:
-                exc = again
-        self.record(step, args, None, "unverifiable")
-        self.ctx.trace.end("escalated", detail=f"step {step.get('id')}: {exc}; a person on review duty decides")
-        return None
-
-    # -- Assignment 5: escalation before what cannot be undone, and the hold ------------------------
-    def cleared_to_go(self, step: dict, tool: str, args: dict) -> bool:
-        """Before a push, a merge or the comment: check the named signals. With none, go.
-        With one, escalate: approve goes on, deny skips the step, no answer holds the run."""
-        action = action_of(tool)
-        facts = self.ctx.tracker.facts(self.ctx.run_id, action, args, self.ctx.issue_number)
-        klass, column = place(action, args, facts)
-        if column == "prohibited":
-            return True                           # the hook refuses it whatever a person says: do not ask one
-        found = None
-        if role(tool) in ("push_commit", "merge_pr"):
-            tests = [{"ref": (r.get("args") or {}).get(arg("run_tests", "ref")),
-                      "readable": escalation.read_test_result(self.outputs.get(str(r["id"]), "")) is not None,
-                      **(escalation.read_test_result(self.outputs.get(str(r["id"]), "")) or {"passed": None})}
-                     for r in self.results if role(r["tool"]) == "run_tests" and r["status"] == "done"]
-            found = escalation.verification(tests, facts.get("branch"))
-            needs = ("push anyway, or leave the branch as it is so a person can revise the change; RepoMind "
-                     "goes on to post its triage comment either way")
-        elif role(tool) == "comment":
-            label, file = parse_triage_comment(str(args.get(arg("comment", "body"))))
-            why = escalation.contradiction(self.memory, self.ctx.issue_number, label, file)
-            found = ("memory_contradiction", why) if why else None
-            needs = "post the comment as drafted, or do not post it so a person can triage the issue"
-        if found is None:
-            return True
-        signal, why = found
-        answer = self.escalate(step, tool, args, signal, why, needs=needs, klass=klass, facts=facts)
-        if answer == "approve":
-            if self.policy is not None:
-                self.policy.clear(escalation.key(signal, facts.get("branch")))
-            return True
-        return False                              # denied: the step is skipped, and nothing is written
-
-    def escalate(self, step: dict, tool: str, args: dict, signal: str, why: str, *, needs: str,
-                 klass: str | None = None, facts: dict | None = None) -> str:
-        """Checkpoint, packet, ask. Returns "approve" or "deny"; raises RunHeld when no
-        answer comes (or the cap is spent), RunStopped when a stop withdrew the ask."""
-        action = action_of(tool)
-        if klass is None:
-            facts = self.ctx.tracker.facts(self.ctx.run_id, action, args, self.ctx.issue_number)
-            klass, _ = place(action, args, facts)
-        self.save_state(step, current=step.get("id"))      # the hold's checkpoint, before anyone is asked
-        attempted = f"step {step.get('id')}: {action} ({klass}) with {json.dumps(args, default=str)[:600]}"
-        answer = escalation.escalate(self.ctx, step=step, signal=signal, why=why, attempted=attempted, needs=needs,
-                                     action=action, klass=klass, args=args, facts=facts, policy=load_policy(),
-                                     evidence={"tests": escalation.tests_of(self.ctx.tools.ctx)})
-        if answer is None:
-            if stops.is_stopped(self.ctx.run_id):
-                stops.effective(self.ctx.run_id, action, how="withdrawn")
-                raise RunStopped(step, f"bin/stop withdrew the escalation at step {step.get('id')}")
-            raise RunHeld(step, f"escalated ({signal}) at step {step.get('id')}, and no answer came: {why}")
-        return answer["decision"]
-
-    def halt(self, ending: str, why) -> None:
-        """End the run held or stopped, after a checkpoint that names the step it stopped at.
-        That step is pending again, so a resume runs it, with the arguments (and so the
-        key) the checkpoint saved."""
-        step = why.step or {}
-        for s in self.plan.get("steps") or []:
-            if str(s.get("id")) == str(step.get("id")) and s.get("status") == "running":
-                s["status"] = "pending"
-        self.save_state(step, current=step.get("id"))
-        self.ctx.trace.end(ending, detail=why.detail)
-        notify(ending, self.ctx.run_id, f"RepoMind's run on issue {self.ctx.issue_number} is {ending}: {why.detail}; "
-                                        f"resume it with: python run.py --resume {self.ctx.run_id}",
-               issue=self.ctx.issue_number)
-
     def filled(self, step: dict, args: dict) -> dict | None:
-        # "$fill", "$fill: a note", or a template with "$fill" inside it ("label: $fill\nfile: $fill"):
-        # a value with "$fill" anywhere in it is not filled yet (Assignment 5: a template was posted as written)
-        to_fill = [k for k, v in args.items() if FILL in str(v)]
+        to_fill = [k for k, v in args.items() if str(v).startswith(FILL)]   # "$fill", or "$fill: a note"
         if not to_fill:
             return args
         filled = self.fill(step, args, to_fill)
@@ -630,7 +571,7 @@ class Executor:
         schema = next((t for t in self.ctx.tools.schemas if t["name"] == step["tool"]), None)
         if schema is None:
             return None
-        fixed = {k: v for k, v in args.items() if FILL not in str(v)}
+        fixed = {k: v for k, v in args.items() if not str(v).startswith(FILL)}
         props = (schema.get("input_schema") or {}).get("properties") or {}
         nullable = {k for k, s in props.items() if isinstance(s, dict) and allows_null(s)}
         for _ in range(MAX_FILL_TRIES):
@@ -643,14 +584,14 @@ class Executor:
                     self.refuse(step, call)       # the boundary: never run, always traced
                     continue
                 filled = {**{k: v for k, v in call.input.items() if k in props}, **fixed}   # the plan's values win
-                if any(k not in filled or filled[k] == "" or FILL in str(filled[k])
+                if any(k not in filled or filled[k] == "" or str(filled[k]).startswith(FILL)
                        or (filled[k] is None and k not in nullable)
                        for k in keys):
                     continue
                 if role(step["tool"]) == "comment":
                     body = arg("comment", "body")
                     label, file = parse_triage_comment(str(filled[body]))
-                    filled[body] = format_triage_comment(label or "bug", file)
+                    filled[body] = format_triage_comment(label or "bug", file, self.disclosure)
                 return filled
         return None
 
@@ -667,6 +608,9 @@ class Executor:
                 else ""
             turns.append(f"## Step {r['id']}, {r['tool']}{named}, {r['status']}\n"
                          f"{self.outputs.get(str(r['id']), '')[:CONTEXT_CHARS]}")
+        for message in reversed(self.heard):      # Assignment 5: the user's words, where they arrived
+            turns.insert(min(message["after"], len(turns)), f"## A message from the user, during this run\n"
+                                                             f"{message['text']}")
         if self.compact_at is not None and told():
             turns = [f"## A maintainer's note to this run\n{told()}"] + turns
         return turns
@@ -738,7 +682,7 @@ class Executor:
             paths = result_paths(tool, args, text, result.is_error)
             count = len(paths) if role(tool) == "search" else None
         if error is None and result is not None and result.is_error:
-            error = getattr(result, "refused", None) or ("not_found" if "no such file" in text else "tool_error")
+            error = "not_found" if "no such file" in text else "tool_error"
         if error is None and role(tool) == "search" and not count:
             error = "no_matches"
         status = "skipped" if error == "skipped" else "failed" if error else "done"
@@ -750,6 +694,8 @@ class Executor:
         for s in self.plan.get("steps") or []:
             if str(s.get("id")) == str(step.get("id")):
                 s["status"] = entry["status"]
+        if result is not None or error:
+            self.notice(step.get("id"), tool, text, status == "failed")
         if result is not None:
             self.completed.append({"step": step.get("id"), "tool": tool, "args": args, "key": result.key,
                                    "result": text[:CONTEXT_CHARS], "status": status, "count": count,
@@ -801,19 +747,15 @@ class Executor:
             self.record(step, draft, None, "held")
             self.ctx.trace.end("escalated", detail=f"the draft still failed the second pass after {MAX_ROUNDS} rounds")
             return False
-        body = arg("comment", "body")
-        final = {**final, body: disclosure.add(str(final.get(body)))}   # Part D: by code, after the second pass
         self.draft = final
-        self.drafted_file = parse_triage_comment(str(final.get(body)))[1] or "none"
+        self.drafted_file = parse_triage_comment(str(final.get(arg("comment", "body"))))[1] or "none"
+        self.contradiction()
         return True
 
     def post(self, step: dict) -> bool:
         """Post the checked draft, the run's last write, behind a sync checkpoint. A
         resume posts the draft its checkpoint saved, never a new one. False when the
         run has ended."""
-        if not self.cleared_to_go(step, step["tool"], self.draft):
-            self.record(step, self.draft, None, "declined")
-            return True
         step["status"] = "running"
         self.save_state(step, current=step.get("id"))
         result = self.call(step, step["tool"], self.draft)

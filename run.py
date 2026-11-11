@@ -1,5 +1,20 @@
 """Run a way of doing the triage task, kill it at a plan step, or resume it.
 
+Assignment 6 runs a way over a task set, each task one issue or a batch of five:
+
+    python run.py --tasks fixtures/tasks6 --way agent --budget 250000 --runs 3    # arm S
+    python run.py --tasks fixtures/tasks6 --way split --budget 250000 --runs 3    # arm M, on lab-06-split
+    python run.py --tasks fixtures/tasks6 --way splus --match split --runs 3      # arm S-plus
+    python run.py --way split --set dev --budget 250000                           # try the split, dev issues
+    python run.py --tasks fixtures/tasks6/batch-a.yaml --way split --budget 250000 \
+        --backend harness.scripted:ScriptedWorkers                                # free
+
+--budget B is the token budget per issue: a batch gets 5*B, the way reads it as
+ctx.budget, and it is the client's hard ceiling for the run, shared by every agent.
+--match split gives each task the mean spend of your finished split runs on it as
+its budget, under the ceiling those runs had. Every run_start line records the
+task, the budget, the ceiling and the five constants (checks/FORMATS.md, section 14).
+
     python run.py --way planned --issues 4201                          # one uncrashed run
     python run.py --way planned --issues 4201 --die-after-step 3       # killed just after step 3
     python run.py --way planned --issues 4201 --die-during-step 4      # killed while step 4 runs
@@ -55,6 +70,9 @@ def main(argv=None) -> int:
     p.add_argument("--set", default="dev", choices=["dev", "eval", "day", "day2", "moments"],
                    help="which issues (default dev); day and day2 are Assignment 5's day queues")
     p.add_argument("--issues", help="comma-separated issue numbers; overrides --set")
+    p.add_argument("--tasks", help="Assignment 6: a folder of task files (fixtures/tasks6) or one task file; overrides --set")
+    p.add_argument("--budget", help="Assignment 6: the token budget per issue, or none (only the harness's ceiling)")
+    p.add_argument("--match", metavar="WAY", help="Assignment 6: give each task the mean spend of WAY's finished runs on it")
     p.add_argument("--runs", type=int, default=1, help="sweeps over the issues (default 1)")
     p.add_argument("--start-sweep", type=int, default=1, help="number of the first sweep")
     p.add_argument("--backend", help="default: the provider in settings.yaml; never-stops, or a harness.scripted: model, tests your code for free")
@@ -82,10 +100,23 @@ def main(argv=None) -> int:
         return 1 if row["error"] and not (row["quota"] or row["rate_limited"]) else 0
     if not a.way:
         p.error("--way is required, unless you --resume a run")
-    issues = ([int(x) for x in a.issues.split(",")] if a.issues
+    if a.tasks and a.issues:
+        p.error("--tasks and --issues each choose what to run: give one")
+    from harness.tasks import load_tasks
+    issues = (load_tasks(a.tasks) if a.tasks
+              else [int(x) for x in a.issues.split(",")] if a.issues
               else Tracker(flaky=False, readback_fail=False).issue_numbers(a.set))
+    budget = None
+    if a.budget is not None and str(a.budget).lower() != "none":
+        try:
+            budget = int(str(a.budget).replace(",", "").replace("_", ""))
+        except ValueError:
+            p.error(f"--budget takes a number of tokens per issue, or none; not {a.budget!r}")
+        if budget <= 0:
+            p.error("--budget is a positive number of tokens")
     if a.discard:
-        discard(a.way, issues, critique=a.critique, notes=a.notes, switches=switches.current())
+        numbers = sorted({n for t in issues for n in (t.issues if hasattr(t, "issues") else [t])})
+        discard(a.way, numbers, critique=a.critique, notes=a.notes, switches=switches.current())
         return 0
     kill = (("after", a.die_after_step) if a.die_after_step is not None
             else ("during", a.die_during_step) if a.die_during_step is not None else None)
@@ -93,7 +124,7 @@ def main(argv=None) -> int:
         p.error("plan steps are numbered from 1")
     sweeps = range(a.start_sweep, a.start_sweep + a.runs)
     rows = run_sweeps(a.way, issues, sweeps, a.backend, jobs=1 if kill else a.jobs, over_budget=a.over_budget,
-                      critique=a.critique, notes=a.notes, die=kill)
+                      critique=a.critique, notes=a.notes, die=kill, budget=budget, match=a.match)
     tokens = sum(r["total_tokens"] for r in rows)
     cost = sum(r["cost_usd"] for r in rows)
     errors = sum(1 for r in rows if r["error"] and not (r["quota"] or r["rate_limited"]))

@@ -23,6 +23,11 @@ messages and the names of the tools offered. The response carries its number as
 `request`, which the trace's model_call line records, so the checker can read what
 a call was sent (checks/FORMATS.md, section 12.10). A resumed run's record goes on
 from its last number.
+
+Assignment 6 adds a client per agent (checks/FORMATS.md, section 14.3). ctx.agent(...)
+gives each agent an AgentClient: its calls go through the run's client, so every
+agent's tokens count against the run's one ceiling, and it keeps its own totals,
+so that Assignment 1's loop, given an agent's client, bounds that agent's share.
 """
 
 from __future__ import annotations
@@ -207,3 +212,55 @@ class ModelClient:
             "unpriced_calls": t.unpriced_calls,
             "models": sorted(t.models),
         }
+
+
+class AgentClient:
+    """One agent's view of the run's client (Assignment 6). Calls go through the run's
+    client, which enforces the run's ceiling; the totals here are this agent's alone."""
+
+    def __init__(self, root: ModelClient, agent: str):
+        self.root = root
+        self.agent = agent
+        self.backend, self.prices = root.backend, root.prices
+        self._totals = _Totals()
+        self._lock = threading.Lock()
+
+    def create(self, *, messages: list[dict], system: str | None = None,
+               tools: list[dict] | None = None) -> ModelResponse:
+        response = self.root.create(messages=messages, system=system, tools=tools)
+        with self._lock:
+            t = self._totals
+            t.calls += 1
+            t.prompt_tokens += response.usage.prompt_tokens
+            t.output_tokens += response.usage.output_tokens
+            t.cache_read_tokens += response.usage.cache_read_input_tokens
+            t.models.add(response.model)
+            if response.cost_usd is None:
+                t.unpriced_calls += 1
+            else:
+                t.cost_usd += response.cost_usd
+        return response
+
+    @property
+    def calls(self) -> int:
+        return self._totals.calls
+
+    @property
+    def prompt_tokens(self) -> int:
+        return self._totals.prompt_tokens
+
+    @property
+    def output_tokens(self) -> int:
+        return self._totals.output_tokens
+
+    @property
+    def total_tokens(self) -> int:
+        """This agent's tokens so far. The run's are self.root.total_tokens."""
+        return self._totals.prompt_tokens + self._totals.output_tokens
+
+    @property
+    def cost_usd(self) -> float:
+        return self._totals.cost_usd
+
+    def totals(self) -> dict:
+        return ModelClient.totals(self)

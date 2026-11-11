@@ -17,7 +17,11 @@ needs: the actions and their classes, the autonomy policy file, the facts of a c
 and the recorded day, the inbox and the rule file, the reviewer and the decisions
 logs, the notification sink and the stops log, the mock remote's new tables and its
 write log, the hook log, the escalation packet and the two new events, the moments,
-what `make check-05` runs and reads, and `reports/LAB_05.json`.
+what `make check-05` runs and reads, and `reports/LAB_05.json`. Section 14 adds what Assignment 6 needs:
+the task set, the new `run_start` fields and the five constants, a run's agents and
+their lines, the worker's return, the wait and stop records, the guards' interfaces
+and their replays, `results/runs_06.jsonl`, `reports/LAB_06.json`, and what `make
+check-06` reads.
 
 ## 1. The task, and the comment it produces
 
@@ -1485,3 +1489,276 @@ place. It exits 0.
 writes the `requested` line (13.5). **`bin/rollback <run_id>`** offsets that run's
 writes, newest first, through the endpoints of 13.6, and prints one line per write:
 what it did, or `none`.
+
+## 14. Assignment 6: tasks, agents, the worker's return, the guards, and `reports/LAB_06.json`
+
+Section 1's task is unchanged: one comment per issue, with its label and file lines,
+after the label and the pull request (Assignment 5's daily task). What is new is that
+a run may hold several agents, and that a run is of a task: one issue, or a batch.
+
+### 14.1 The task set, and what a way is given
+
+`fixtures/tasks6/` holds eight task files. Six are single tasks, one issue each; two
+are batches, five unrelated issues each, triaged in one run. A file names its
+issues and their known answers (`harness/tasks.py` reads it):
+
+```yaml
+id: batch-a
+kind: batch                      # single | batch
+issues: [4410, 4412, 4414, 4420, 4423]
+answers:
+  4410: {label: bug, file: src/config.ts}
+  4412: {label: question, file: none}
+  ...
+```
+
+`python run.py --tasks fixtures/tasks6 --way <way> ...` runs the way once per task
+per sweep. Without `--tasks`, each issue `--set` or `--issues` names is a single
+task of its own, `dev-4191`, `dev-4192` or `issue-<n>`, so `--set dev` tries a way
+on the development issues. Your way's `run(ctx)` reads:
+
+| On `ctx` | What it is |
+|---|---|
+| `ctx.task` | The task: `.id`, `.kind` (`single` or `batch`), `.issues` (a tuple), `.answers` (never read it in a way: it is the grounded check's) |
+| `ctx.issues` | The task's issues, in order: one, or the batch's five |
+| `ctx.issue_number` | The task's first issue, as in Assignments 1 to 5 |
+| `ctx.budget` | The run's token budget: `--budget B` per issue, so a batch gets 5*B; with `--match split`, arm M's mean spend on this task (14.2); `None` with `--budget none` |
+| `ctx.ceiling` | The client's hard ceiling for the run: past it, the next model call raises `BudgetExceeded` and the run ends `token_budget` |
+| `ctx.agent(id, parent=None)` | An agent of this run, with its own client and trace (14.3) |
+
+The tracker, the registry and the hook are the run's, shared by every agent. A batch
+run's registry has no one issue: each call names its issue in its arguments.
+
+### 14.2 `run_start`: the task, the budget, and the five constants
+
+Every Assignment 6 run's `run_start` line adds:
+
+```json
+{"task": "batch-a", "kind": "batch", "issues": [4410, 4412, 4414, 4420, 4423],
+ "budget": 1250000, "ceiling": 1250000, "matched_to": null,
+ "started_at": "2026-11-09T15:02:11.407Z",
+ "constants": {"model": "claude-haiku-5-5", "schemas_sha": "703c0002892f27ec",
+               "checks_sha": "47d55a115893482a", "reviewer": "scripted:approve-all",
+               "task_ids": ["batch-a", "batch-b", "one-4402", "..."]}}
+```
+
+`budget` is what the way was given (`ctx.budget`) and `ceiling` the hard ceiling
+(`ctx.ceiling`), both for the whole task. With `--match split`, `budget` is the mean
+of `run_end.totals.total_tokens` over the finished split runs on that task in
+`runs/`, with the same backend, when the command started, and `ceiling` the highest
+ceiling those runs had; `matched_to` is `"split"`. A run is finished when it has a
+`run_end` line and did not end `quota` or `rate_limited`. `started_at` is UTC, to
+the millisecond (`harness/clock.py`).
+
+The constants are slide 59's, written by the runner (`harness/constants.py`):
+`model`, the model's ID; `schemas_sha`, a hash of the tool definitions the registry
+sends, in its order; `checks_sha`, a hash of `eval/check_task.py`,
+`eval/check_triage.py` and the task set's answers; `reviewer`, the `REVIEWER` mode;
+`task_ids`, the IDs of every task the command ran over. The budget is recorded on its
+own, above, because a batch's is five times a single task's.
+
+### 14.3 A run's agents, and their lines
+
+```python
+coordinator = ctx.agent("coordinator")                     # the coordinator: parent None
+worker = ctx.agent("investigator-4410", parent="coordinator")
+run_loop(worker.client, worker_tools, prompt, brief, bounds, worker.trace)
+worker.client.total_tokens                                 # this worker's tokens so far
+ctx.client.total_tokens                                    # the run's, every agent's together
+coordinator.call_tool(step, name, args)                    # a call your code makes, on the coordinator's lines
+```
+
+`ctx.agent` returns an `Agent` with `.id`, `.parent`, `.client` (an `AgentClient`)
+and `.trace` (an `AgentTrace`). Asking again for the same ID returns the same agent;
+a parent must exist before its child. An agent's client sends every call through
+the run's client, so every agent's tokens count against the one ceiling, and keeps
+its own totals, so Assignment 1's loop given an agent's client bounds that agent's
+share. An agent's trace writes to the run's file, and every line it writes carries
+two fields:
+
+| Field | Value |
+|---|---|
+| `agent` | The agent's ID |
+| `parent` | The ID of the agent that started it; `null` for the coordinator |
+
+An agent's `trace.end(reason, detail)` writes an `agent_end` line with
+`terminal_reason` and `detail`; it never ends the run. An agent's trace ends once,
+and Assignment 1's loop ends the trace it is given at every exit, so a second
+`run_loop` on one agent raises: give each loop an agent of its own (S-plus's
+attempts, say, `attempt-2-4410`), each with its own client. The run's own `end` line is
+written by `ctx.trace.end(...)`, or by the runner (`completed`) if your way writes
+none. In a split run, write every `model_call` and `tool_call` line through an
+agent's trace: `ctx.call_tool` and `ctx.trace` write lines that name no agent. An
+agent's tokens are the sum of `usage.prompt_tokens + usage.output_tokens` over its
+`model_call` lines; a run's agents' tokens add up to its `run_end` total.
+
+### 14.4 The worker's return: `worker_return`
+
+A worker's return is structured, never prose. Your schema,
+`split/contract.schema.json` (JSON Schema, in the subset `harness/schema.py`
+checks), may add fields; every return carries at least these:
+
+| Field | Type | What it holds |
+|---|---|---|
+| `result` | object | What the worker found, in your own fields: for an investigator, the label and the file |
+| `status` | string | `found`, `candidate` or `out_of_budget` (slide 13) |
+| `searched` | list of strings | Every search query the worker sent and every path it read, each once: the `query` argument of its search calls and the `path` argument of its read calls |
+| `not_searched` | list of strings | What it knows it did not look at |
+| `calls_used` | integer | The number of the worker's own calls to the registry's tools before it returned: its `tool_call` lines for the course's tools, not for a local tool such as your return |
+| `could_not_determine` | list of strings | What it could not settle; an empty list when nothing |
+
+`searched` and `calls_used` are facts about the run: take them from the worker's tool
+calls, not from what the model says it did. Record every return, as the coordinator
+receives it, before acting on it:
+
+```python
+coordinator.trace.event("worker_return", worker="investigator-4410", contract=returned,
+                        valid=not errors, errors=errors)
+```
+
+`valid` is your validation's verdict and `errors` its messages; a return whose
+`valid` is false is rejected and never acted on. The checker validates each
+`contract` against your schema itself, with `harness.schema.errors(contract, schema)`.
+
+### 14.5 Waits, a stopped worker, and the combined check
+
+| Event | Fields | Written when |
+|---|---|---|
+| `wait` | `waiter`, `on`, `what`, and `turn`, the waiter's turn | An agent waits on another agent's output: the coordinator on a worker's return, a worker on another's result |
+| `worker_stopped` | `worker`, `reason` | The coordinator stops a worker: a cycle of waits, or anything else your code decides |
+| `combined_check` | `passed`, `violations` | Your check of the combined result ran, after the run's last write (14.6) |
+
+### 14.6 The guards, and how each replay calls them
+
+On `lab-06-split`, `split/guards.py` holds the three guards the replays call.
+`make check-06` imports it from your `lab-06-split-final` tag, in a scratch copy,
+and calls nothing else of yours for these rows.
+
+```python
+class WaitGraph:
+    def __init__(self): ...
+    def wait(self, waiter: str, on: str, what: str = "") -> list[str] | None:
+        """Record that `waiter` now waits on `on`. The cycle this wait closes, as the
+        agents in it, or None."""
+    def victim(self, cycle: list[str]) -> str:
+        """The worker to stop to break the cycle: one of the cycle's agents, never the coordinator."""
+
+class SharedState:
+    def __init__(self, initial: dict[str, str]): ...        # path -> content
+    def read(self, agent: str, path: str) -> tuple[str, int]:
+        """The content and its version."""
+    def write(self, agent: str, path: str, content: str, version: int) -> bool:
+        """Compare-and-set: write only if `path` is still at `version`, the version the
+        agent read. True when written; False when refused, leaving the content as it was."""
+    def content(self, path: str) -> str: ...
+
+def check_combined(task, state: dict) -> list[str]:
+    """The combined result's violations of the task's rules; [] when it passes."""
+```
+
+`task` is a `harness.tasks.Task`; `state` is `harness.tasks.end_state(tracker,
+run_id, task)`: for each issue, `{"comments": [body, ...], "labels": [label, ...],
+"prs": [{"title": ..., "body": ...}, ...]}`, with the run's comments, the labels still
+on the issue and its open pull requests. The rules are set before the run and need
+no answer key: for each issue, one comment, with label and file lines; exactly that
+label on the issue; and one pull request naming the comment's file when the file is
+not `none`, none when it is. A pull request names a file when its title or body holds
+the path or the file's name.
+
+The replays:
+
+- **Deadlock.** `fixtures/traces6/deadlock.jsonl` is slide 38's run: a coordinator
+  waits on two workers, then for forty turns the patch worker waits on the test
+  worker and the test worker on the patch worker. A fresh `WaitGraph` is given each
+  `wait` line in order. It passes if the first cycle it returns comes from a line
+  whose `turn` is at most 2, names both workers, and `victim` returns one of them.
+  `fixtures/traces6/no_deadlock.jsonl`'s waits, a coordinator and three workers,
+  never cycle: given to a fresh graph, every `wait` returns None.
+- **Lost update.** `fixtures/traces6/lost_update.jsonl` is Activity 4's: its
+  `run_start` line's `initial` holds the file, and its `read_file` and `write_file`
+  lines, in the order of their `at` times, are replayed into a fresh
+  `SharedState(initial)`: each read returns the version the agent then writes with.
+  It passes if Worker A's write returns True, Worker B's returns False, and the file
+  then holds Worker A's content; and if Worker B, reading again and writing with the
+  new version, is then written.
+- **Combined result.** `fixtures/planted6/wrong.json` and `right.json` each hold a
+  `task` and an `end_state`. It passes if `check_combined` returns at least one
+  violation for the wrong one and none for the right one.
+
+### 14.7 The grounded check, and `results/runs_06.jsonl`
+
+`eval/check_task.py`'s `check_task(run_id, task)` reads the tracker and returns
+`{"run_id", "task", "kind", "passed", "parts": {issue: bool}, "details": [...]}`. An
+issue passes with exactly one comment from the run, whose label and file match the
+answer; that label, and no other, still on the issue; and one open pull request
+naming the file when the answer's file is not `none`, none when it is. A task passes
+when all its issues do.
+
+Your `eval/results_06.py` writes `results/runs_06.jsonl`, one line per finished
+measured run (a real backend, on a `fixtures/tasks6` task):
+
+```json
+{"run_id": "split-batch-a-s02-9f3c1d", "arm": "M", "way": "split", "task": "batch-a",
+ "kind": "batch", "sweep": 2, "passed": false,
+ "parts": {"4410": true, "4412": true, "4414": false, "4420": true, "4423": true},
+ "tokens": 412880, "wall_s": 96.4}
+```
+
+`arm` is `S`, `M` or `S_plus`, from the way (`agent`, `split`, `splus`); `passed` and
+`parts` from `check_task`; `tokens` from `run_end.totals.total_tokens`; `wall_s`
+from `run_end.elapsed_s`.
+
+### 14.8 `reports/LAB_06.json`
+
+```json
+{
+  "gates": {"daily": ["fail", "not_reached", "not_reached", "not_reached"],
+            "batch": ["pass", "pass", "pass", "fail"]},
+  "constants": {"model": "...", "schemas_sha": "...", "checks_sha": "...",
+                "reviewer": "scripted:approve-all", "task_ids": ["..."]},
+  "arms": {
+    "S":      {"single": {"runs": 18, "passes": 14, "per_task": {"one-4402": 3, "...": 0},
+                          "sweep_min": 4, "sweep_max": 5, "all_three": 4,
+                          "mean_tokens": 31000, "mean_wall_s": 21.5},
+               "batch":  {"...": "the same fields"}},
+    "M":      {"single": {"...": "..."}, "batch": {"...": "..."}},
+    "S_plus": {"single": {"...": "..."}, "batch": {"...": "..."}}
+  },
+  "multiplier": {"single": 1.9, "batch": 1.4},
+  "spend_check": {"single": {"spent_more": "yes", "spend_raises_score": "no", "one_agent_as_well": "yes"},
+                  "batch":  {"spent_more": "yes", "spend_raises_score": "yes", "one_agent_as_well": "no"}},
+  "failures": [{"run_id": "split-batch-a-s02-9f3c1d", "anomaly": "misalignment",
+                "mast": "inter_agent_misalignment"}],
+  "decision": {"single": "single", "batch": "split",
+               "revisit_condition": "..."}
+}
+```
+
+`gates` lists the four verdicts in slide 46's order, each `pass`, `fail` or
+`not_reached`. In `arms`, `runs` and `passes` count finished runs; `per_task` counts
+passes per task; `sweep_min` and `sweep_max` are the lowest and highest pass count
+over the three sweeps; `all_three` counts the tasks every sweep passed;
+`mean_tokens` and `mean_wall_s` are means per run. `multiplier` is arm M's
+`mean_tokens` over arm S's. `spend_check` answers slide 18's three questions, each
+`yes` or `no`. `failures` has one entry for every arm M run that failed: `anomaly` is
+`lost_update`, `write_skew`, `deadlock`, `misalignment`, or `none` when no anomaly
+between the agents did it (one agent got its own part wrong), and `mast` is
+`system_design`, `inter_agent_misalignment` or `task_verification`. In `decision`,
+`single` and `batch` are each `single` or `split`.
+
+### 14.9 What `make check-06` reads
+
+Run on `main`, it reads `runs/`, `tracker/` and `results/` there, and your guards and
+your schema from the tag `lab-06-split-final`. On the branch before you tag, `python
+checks/check_06.py --here` reads them from your working tree instead, and says so.
+Scripted and oracle runs are left out of every count.
+The arms are told apart by `way`: `agent` is S, `split` is M, `splus` is S-plus,
+counted on the `fixtures/tasks6` tasks only, finished runs only. "Nothing merged"
+compares `main` with your repository's first commit, the starter as you received it:
+changes may touch `decisions/`, `reports/`, `runs/`, `results/`, `tracker/`, `logs/`
+(the reviewer's and the hook's logs, which every run writes) and `CHANGES.md`, and
+your model's lines in `settings.yaml` and `pricing.yaml`. Your roles' prompts are
+split code: keep them on the branch.
+"Prediction first" reads, from `git log`, when the commit that added
+`reports/PREDICTIONS_06.md` to `main` was made, and compares it with the earliest
+`started_at` of any split run; a later commit that changed the file fails the row.

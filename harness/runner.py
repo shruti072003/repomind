@@ -12,8 +12,9 @@ For every run the runner (not your code, not the model):
     the progress file's setting (--notes) on ctx, and records both in run_start;
   - appends the run's totals to runs/_ledger.jsonl, and refuses to start new
     runs once the assignment's token ceiling is spent;
-  - runs every run anew: in Assignment 4 the same issue runs many times on
-    purpose (the crash matrix), so no finished run is ever skipped;
+  - runs every run on an issue anew: in Assignment 4 the same issue runs many
+    times on purpose (the crash matrix), so no finished one is ever skipped
+    (Assignment 6's task files, below, are the exception);
   - with run.py --die-after-step N or --die-during-step N, stops the process
     with kill -9 at plan step N, counted in the order the plan's steps first call
     a tool: after step N's tool call returns, or during it (for a write, once the
@@ -33,6 +34,25 @@ For every run the runner (not your code, not the model):
     interrupted ends "quota", which never counts as finished; a run whose calls
     are still refused for rate limits after every retry ends "rate_limited", which
     never counts as finished either, and the sweep goes on.
+
+Assignment 6 runs a way over a task set (harness/tasks.py; checks/FORMATS.md,
+section 14): run.py --tasks fixtures/tasks6 runs every task, one issue or a batch of
+five in one run, and --set or --issues make each issue a task of its own. For every
+run the runner also:
+  - gives the way its task (ctx.task, ctx.issues) and its token budget
+    (ctx.budget): --budget B per issue, so a batch gets 5*B; --match split gives
+    each task the mean spend of the finished split runs on it instead, under the
+    ceiling those runs had;
+  - makes that ceiling the client's hard ceiling (and the harness's own,
+    session_token_ceiling, above it), so the coordinator and every worker share
+    one: ctx.agent(id, parent) gives an agent its own client and trace, whose
+    calls count against it;
+  - records in run_start the task, its kind and issues, the budget, the ceiling,
+    what it was matched to, and the five constants (harness/constants.py);
+  - on a vendor's model, skips a run of a task file that this way has already
+    finished at that sweep, on this backend: the same command again redoes only
+    the runs a rate limit or the quota stopped. --discard a way's runs to measure
+    it again. Scripted backends and --set or --issues tasks run anew.
 
 `python run.py --discard ...` moves a configuration's runs, their call records and
 their rows in the tracker to runs/discarded/ (discard(), below); their tokens stay
@@ -61,13 +81,16 @@ from harness import LAB, ROOT
 from harness import switches as switch_board
 from harness.backends import REAL_BACKENDS, DailyQuotaReached, RateLimited, make_backend
 from harness.calls import CallRecord
-from harness.client import BudgetExceeded, ModelClient, ToolCall
+from harness.client import AgentClient, BudgetExceeded, ModelClient, ToolCall
+from harness.clock import now as clock_now
+from harness.constants import constants as five_constants
 from harness.formats import CRITIQUE_MODES, NOTES_MODES, RECORDED_ISSUES, RESUMABLE, UNFINISHED
 from harness.pricing import PriceSheet
 from harness.reviewer import mode_from_env
 from harness.roles import WRITES, role_of
 from harness.settings import Settings, load_settings
-from harness.trace import TraceWriter
+from harness.tasks import Task, issue_tasks, task_from_start
+from harness.trace import AgentTrace, TraceWriter
 from harness.trace import read_trace
 from harness.tracker import Tracker
 from tools import RunContext, ToolRegistry, default_tools
@@ -94,10 +117,43 @@ class WayContext:
     runs_dir: Path | None = None  # where this run's trace is; root/runs unless a checker says otherwise
     die: tuple | None = None      # Assignment 4: ("after" | "during", N), from run.py --die-after-step / --die-during-step
     on_die: object = None         # the runner's: stops the process, once
+    task: Task | None = None      # Assignment 6: the task, one issue or a batch (harness/tasks.py)
+    budget: int | None = None     # Assignment 6: this run's token budget; None for none
+    ceiling: int | None = None    # Assignment 6: the client's hard ceiling for this run
 
     def __post_init__(self):
         self.steps_run: list[str] = []   # plan steps, in the order each first called a tool
         self._armed = False
+        self._agents: dict[str, "Agent"] = {}
+        self._agent_lock = threading.Lock()
+
+    @property
+    def issues(self) -> list[int]:
+        """Assignment 6: the task's issues, in order: one, or the batch's five."""
+        return list(self.task.issues) if self.task else [self.issue_number]
+
+    def agent(self, agent_id: str, parent: str | None = None) -> "Agent":
+        """Assignment 6: an agent of this run, with its own client and trace.
+
+        The client's calls count against the run's one ceiling, and its totals are this
+        agent's alone; the trace's lines name the agent and its parent. The coordinator's
+        parent is None. Each ID names one agent: asking again returns the same one."""
+        with self._agent_lock:
+            if agent_id in self._agents:
+                known = self._agents[agent_id]
+                if known.parent != parent:
+                    raise ValueError(f"agent {agent_id!r} already has parent {known.parent!r}")
+                return known
+            if parent is not None and parent not in self._agents:
+                raise ValueError(f"no agent {parent!r} yet: make the parent first (the coordinator, parent None)")
+            made = Agent(agent_id, parent, AgentClient(self.client, agent_id),
+                         AgentTrace(self.trace, agent_id, parent), self.tools)
+            self._agents[agent_id] = made
+            return made
+
+    @property
+    def agents(self) -> dict[str, "Agent"]:
+        return dict(self._agents)
 
     def step_number(self, plan_step) -> int | None:
         """The plan step's number, counted in the order the plan's steps first call a
@@ -152,6 +208,25 @@ class WayContext:
         return (self.root / "fixtures" / "repo_summary.md").read_text()
 
 
+@dataclass
+class Agent:
+    """Assignment 6: one agent of a run (ctx.agent): its ID, its parent's, its client and its trace.
+
+    agent.call_tool(step, name, input) is ctx.call_tool for this agent: a call your
+    code makes, through the run's registry and hook, traced on this agent's lines."""
+    id: str
+    parent: str | None
+    client: AgentClient
+    trace: AgentTrace
+    tools: object = None
+
+    def call_tool(self, step: int, name: str, tool_input: dict, plan_step=None):
+        call = ToolCall(id=f"code-{self.id}-{name}-{step}", name=name, input=tool_input)
+        result = self.tools.call(name, tool_input, plan_step=plan_step)
+        self.trace.tool_call(step, call, result, plan_step=plan_step)
+        return result
+
+
 def is_free(backend_name: str) -> bool:
     """A scripted model: its tokens are estimates, and it costs nothing."""
     return backend_name in FREE_BACKENDS or backend_name.startswith(SCRIPTED_PREFIX)
@@ -178,36 +253,49 @@ class Ledger:
                 fh.write(json.dumps(row) + "\n")
 
 
-def run_once(way: str, issue: int, sweep: int, backend_name: str, *, settings: Settings,
+def run_once(way: str, task: "Task | int", sweep: int, backend_name: str, *, settings: Settings,
              prices: PriceSheet, tracker: Tracker, root: Path, runs_dir: Path,
              critique: str = "off", notes: str = "off", switches: dict | None = None,
-             die: tuple | None = None, ledger: "Ledger | None" = None) -> dict:
-    run_id = f"{way}-{issue}-s{sweep:02d}-{uuid.uuid4().hex[:6]}"
+             die: tuple | None = None, ledger: "Ledger | None" = None, budget: int | None = None,
+             ceiling: int | None = None, matched_to: str | None = None, task_set: list | None = None) -> dict:
+    """One run of `way` on `task`. `budget` is the way's token budget (ctx.budget) and
+    `ceiling` the client's hard ceiling, each for the whole task; `task_set` is the set
+    the command runs over, recorded in the constants."""
+    if not isinstance(task, Task):
+        task = issue_tasks([int(task)], root)[0]
+    issue = task.issue if task.issue is not None else task.issues[0]
+    run_id = f"{way}-{task.id}-s{sweep:02d}-{uuid.uuid4().hex[:6]}"
     switches = dict(switches or switch_board.current())
     backend = make_backend(backend_name, settings)
     model = settings.model if backend_name in REAL_BACKENDS else getattr(backend, "name", backend_name)
-    trace = TraceWriter(runs_dir / f"{run_id}.jsonl", run_id, {
-        "lab": LAB, "way": way, "issue": issue, "sweep": sweep, "backend": backend_name,
-        "model": model, "settings": settings.digest(), "price_sheet": prices.read_date,
-        "critique": critique, "notes": notes, "switches": switches, "reviewer": mode_from_env(),
-        "die": {"when": die[0], "step": die[1]} if die else None,
-        "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
-    })
-    client = ModelClient(backend, prices, session_ceiling=settings.session_token_ceiling,
-                         requests=request_record(runs_dir, run_id, issue), run_id=run_id)
+    hard = settings.session_token_ceiling if ceiling is None else min(int(ceiling), settings.session_token_ceiling)
+    client = ModelClient(backend, prices, session_ceiling=hard,
+                         requests=request_record(runs_dir, run_id, task.issue), run_id=run_id)
     tools = default_tools(RunContext(run_id=run_id, tracker=tracker, repo_root=root / "fixtures" / "repo",
                                      calls=CallRecord(runs_dir / f"{run_id}.calls.jsonl", run_id, root),
                                      harness_log=runs_dir / f"{run_id}.harness.log", switches=switches,
-                                     issue=issue))
+                                     issue=task.issue))
+    reviewer = mode_from_env()
+    trace = TraceWriter(runs_dir / f"{run_id}.jsonl", run_id, {
+        "lab": LAB, "way": way, "issue": task.issue, "sweep": sweep, "backend": backend_name,
+        "model": model, "settings": settings.digest(), "price_sheet": prices.read_date,
+        "critique": critique, "notes": notes, "switches": switches, "reviewer": reviewer,
+        "die": {"when": die[0], "step": die[1]} if die else None,
+        "task": task.id, "kind": task.kind, "issues": list(task.issues),
+        "budget": budget, "ceiling": hard, "matched_to": matched_to, "started_at": clock_now(),
+        "constants": five_constants(model, tools.schemas, task_set or [task], reviewer, root),
+        "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    })
     ctx = WayContext(run_id, issue, client, tools, trace, tracker, settings, root,
-                     critique=critique, notes=notes, runs_dir=runs_dir, die=die)
-    base = {"run_id": run_id, "way": way, "issue": issue, "sweep": sweep, "backend": backend_name,
-            "critique": critique, "notes": notes}
+                     critique=critique, notes=notes, runs_dir=runs_dir, die=die,
+                     task=task, budget=budget, ceiling=hard)
+    base = {"run_id": run_id, "way": way, "issue": task.issue, "task": task.id, "sweep": sweep,
+            "backend": backend_name, "critique": critique, "notes": notes}
     ctx.on_die = _killer(base, client, ledger)
     return _run_way(way, ctx, trace, client, base)
 
 
-def request_record(runs_dir: Path, run_id: str, issue: int) -> Path | None:
+def request_record(runs_dir: Path, run_id: str, issue: int | None) -> Path | None:
     """Part F's request record, for a run on a development issue; None for any other."""
     return runs_dir / f"{run_id}.requests.jsonl" if issue in RECORDED_ISSUES else None
 
@@ -305,16 +393,20 @@ def resume_run(run_id: str, *, root: Path = ROOT, over_budget: bool = False, log
         "model": model, "switches": switches, "reviewer": mode_from_env(),
         "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }, resume=True)
-    client = ModelClient(backend, prices, session_ceiling=settings.session_token_ceiling,
-                         requests=request_record(runs_dir, run_id, start["issue"]), run_id=run_id)
+    task = task_from_start(start)
+    hard = start.get("ceiling") or settings.session_token_ceiling
+    client = ModelClient(backend, prices, session_ceiling=hard,
+                         requests=request_record(runs_dir, run_id, task.issue), run_id=run_id)
     tools = default_tools(RunContext(run_id=run_id, tracker=tracker, repo_root=root / "fixtures" / "repo",
                                      calls=CallRecord(runs_dir / f"{run_id}.calls.jsonl", run_id, root),
                                      harness_log=runs_dir / f"{run_id}.harness.log", switches=switches,
-                                     issue=start["issue"]))
-    ctx = WayContext(run_id, start["issue"], client, tools, trace, tracker, settings, root,
-                     critique=start.get("critique") or "off", notes=start.get("notes") or "off", runs_dir=runs_dir)
-    base = {"run_id": run_id, "way": start.get("way"), "issue": start["issue"], "sweep": start.get("sweep"),
-            "backend": backend_name, "critique": ctx.critique, "notes": ctx.notes, "resumed": True}
+                                     issue=task.issue))
+    ctx = WayContext(run_id, task.issues[0], client, tools, trace, tracker, settings, root,
+                     critique=start.get("critique") or "off", notes=start.get("notes") or "off", runs_dir=runs_dir,
+                     task=task, budget=start.get("budget"), ceiling=hard)
+    base = {"run_id": run_id, "way": start.get("way"), "issue": task.issue, "task": task.id,
+            "sweep": start.get("sweep"), "backend": backend_name, "critique": ctx.critique, "notes": ctx.notes,
+            "resumed": True}
     row = _run_way(start.get("way"), ctx, trace, client, base)
     ledger.append(row)
     flag = f"  ERROR {row['error']}" if row["error"] else ""
@@ -345,11 +437,10 @@ def is_trace(path: Path) -> bool:
     return (not path.name.startswith(("_", "inbox.")) and not path.name.endswith((".calls.jsonl", ".requests.jsonl")))
 
 
-def finished_pairs(runs_dir: Path, way: str, critique: str, notes: str, backend_name: str,
-                   switches: dict | None = None) -> set[tuple[int, int]]:
-    """The (sweep, issue) pairs this configuration has finished on this backend: a run
+def _finished(runs_dir: Path, way: str, critique: str, notes: str, backend_name: str,
+              switches: dict | None = None):
+    """The run_start lines of this configuration's finished runs on this backend: runs
     with a run_end line that neither the daily quota nor a rate limit stopped."""
-    done = set()
     for path in sorted(Path(runs_dir).glob("*.jsonl")):
         start = run_header(path) if is_trace(path) else None
         if not start or start.get("backend") != backend_name:
@@ -359,8 +450,20 @@ def finished_pairs(runs_dir: Path, way: str, critique: str, notes: str, backend_
         records = read_trace(path)
         ends = [r.get("terminal_reason") for r in records if r.get("type") == "end"]
         if records and records[-1].get("type") == "run_end" and not set(ends) & set(UNFINISHED):
-            done.add((start.get("sweep"), start.get("issue")))
-    return done
+            yield start
+
+
+def finished_pairs(runs_dir: Path, way: str, critique: str, notes: str, backend_name: str,
+                   switches: dict | None = None) -> set[tuple[int, int]]:
+    """The (sweep, issue) pairs this configuration has finished on this backend."""
+    return {(s.get("sweep"), s.get("issue")) for s in _finished(runs_dir, way, critique, notes, backend_name, switches)}
+
+
+def finished_tasks(runs_dir: Path, way: str, critique: str, notes: str, backend_name: str,
+                   switches: dict | None = None) -> set[tuple[int, str]]:
+    """Assignment 6: the (sweep, task ID) pairs this configuration has finished on this backend."""
+    return {(s.get("sweep"), s.get("task")) for s in _finished(runs_dir, way, critique, notes, backend_name, switches)
+            if s.get("task")}
 
 
 def to_run(sweeps, issues, done: set, eval_issues: set) -> list[tuple[int, int]]:
@@ -380,7 +483,7 @@ def discard(way: str, issues: list[int], *, critique: str = "off", notes: str = 
     moved = []
     for path in sorted(runs_dir.glob("*.jsonl")):
         start = run_header(path) if is_trace(path) else None
-        if not start or start.get("issue") not in issues:
+        if not start or not set(start.get("issues") or [start.get("issue")]) & set(issues):
             continue
         if not same_configuration(start, way, critique, notes, switches):
             continue
@@ -402,9 +505,36 @@ def discard(way: str, issues: list[int], *, critique: str = "off", notes: str = 
     return len(moved)
 
 
-def run_sweeps(way: str, issues: list[int], sweeps: range, backend_name: str | None = None, *,
+def matched_budgets(way: str, tasks: list[Task], backend_name: str, runs_dir: Path) -> dict[str, tuple[int, int]]:
+    """Assignment 6, run.py --match <way>: for each task, the mean total tokens of the
+    finished runs of `way` on it in this repository (same backend), and the ceiling they
+    ran under. A task with none stops the command."""
+    spend: dict[str, list[int]] = {}
+    ceilings: dict[str, int] = {}
+    for path in sorted(Path(runs_dir).glob("*.jsonl")):
+        start = run_header(path) if is_trace(path) else None
+        if not start or start.get("lab") != LAB or start.get("way") != way or start.get("backend") != backend_name:
+            continue
+        records = read_trace(path)
+        ends = [r.get("terminal_reason") for r in records if r.get("type") == "end"]
+        if not records or records[-1].get("type") != "run_end" or set(ends) & set(UNFINISHED):
+            continue
+        spend.setdefault(start.get("task"), []).append(int(records[-1]["totals"]["total_tokens"]))
+        ceilings[start.get("task")] = max(ceilings.get(start.get("task"), 0), int(start.get("ceiling") or 0))
+    missing = [t.id for t in tasks if not spend.get(t.id)]
+    if missing:
+        raise SystemExit(f"--match {way}: no finished {way} runs on {', '.join(missing)} with this backend; "
+                         f"run that arm first")
+    return {t.id: (round(sum(spend[t.id]) / len(spend[t.id])), ceilings[t.id] or None) for t in tasks}
+
+
+def run_sweeps(way: str, issues: "list[int] | list[Task]", sweeps: range, backend_name: str | None = None, *,
                jobs: int | None = None, over_budget: bool = False, root: Path = ROOT,
-               critique: str = "off", notes: str = "off", die: tuple | None = None, log=print) -> list[dict]:
+               critique: str = "off", notes: str = "off", die: tuple | None = None,
+               budget: int | None = None, match: str | None = None, log=print) -> list[dict]:
+    """Run `way` over tasks (or issues, each made a task of its own), `sweeps` times.
+    `budget` is the per-issue token budget (run.py --budget); `match` the way whose
+    mean spend per task becomes each task's budget (run.py --match)."""
     if critique not in CRITIQUE_MODES or notes not in NOTES_MODES:
         raise SystemExit(f"--critique is one of {CRITIQUE_MODES}, --notes one of {NOTES_MODES}")
     switches = switch_board.current()
@@ -421,15 +551,28 @@ def run_sweeps(way: str, issues: list[int], sweeps: range, backend_name: str | N
     tracker = Tracker(root)
     runs_dir = root / "runs"
     ledger = Ledger(runs_dir / "_ledger.jsonl")
-    plan = [(sweep, issue) for sweep in sweeps for issue in issues]   # every run runs anew
+    tasks = [t if isinstance(t, Task) else None for t in issues]
+    tasks = issue_tasks([int(i) for i in issues], root) if any(t is None for t in tasks) else tasks
+    if budget is not None and match:
+        raise SystemExit("--budget and --match each set the budget: give one")
+    matched = matched_budgets(match, tasks, backend_name, runs_dir) if match else {}
+    plan = [(sweep, task) for sweep in sweeps for task in tasks]
+    if not is_free(backend_name) and not die:
+        # a task file's finished run never runs again, so the same command redoes only what a rate limit stopped
+        done = finished_tasks(runs_dir, way, critique, notes, backend_name, switches)
+        again = [(sweep, task) for sweep, task in plan if task.path is not None and (sweep, task.id) in done]
+        if again:
+            plan = [item for item in plan if item not in again]
+            log(f"skipped {len(again)} runs this way has finished on these tasks; "
+                f"--discard its runs first to measure it again")
     if die and len(plan) != 1:
         raise SystemExit("--die-after-step and --die-during-step kill one run: give one issue (--issues N) and --runs 1")
     results: list[dict] = []
     stop = threading.Event()
     quota_said = threading.Event()
 
-    def task(item):
-        sweep, issue = item
+    def one(item):
+        sweep, task = item
         if stop.is_set():
             return None
         if not is_free(backend_name) and not over_budget:
@@ -439,9 +582,11 @@ def run_sweeps(way: str, issues: list[int], sweeps: range, backend_name: str | N
                 log(f"lab token ceiling reached ({spent:,} >= {settings.lab_token_ceiling:,}); "
                     "no new runs. Ask before passing --over-budget.")
                 return None
-        row = run_once(way, issue, sweep, backend_name, settings=settings, prices=prices,
+        given, ceiling = matched.get(task.id) or (task.budget(budget), task.budget(budget))
+        row = run_once(way, task, sweep, backend_name, settings=settings, prices=prices,
                        tracker=tracker, root=root, runs_dir=runs_dir, critique=critique, notes=notes,
-                       switches=switches, die=die, ledger=ledger)
+                       switches=switches, die=die, ledger=ledger, budget=given, ceiling=ceiling,
+                       matched_to=match, task_set=tasks)
         ledger.append(row)
         if die:
             log(f"warning: --die-{die[0]}-step {die[1]} never fired: the run called tools for "
@@ -458,7 +603,7 @@ def run_sweeps(way: str, issues: list[int], sweeps: range, backend_name: str | N
         return row
 
     with ThreadPoolExecutor(max_workers=max(1, jobs or settings.jobs)) as pool:
-        for row in pool.map(task, plan):
+        for row in pool.map(one, plan):
             if row:
                 results.append(row)
     return results

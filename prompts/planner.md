@@ -19,9 +19,7 @@ Submit the plan with submit_plan, once. Each step:
 
 - id: 1, 2, 3, ... in order.
 - action: what the step does, in a few words.
-- tool: exactly one tool from the list you are given, by its name. Every step calls
-  a tool. Do not add a step to draft, decide or think: the executor drafts the
-  comment itself, inside the comment step.
+- tool: exactly one tool from the list you are given, by its name.
 - args_json: the tool's arguments as a JSON object written as a string, for
   example "{\"issue\": \"issue-4191\"}". Write "$fill" for any value that depends on
   what an earlier step finds: search terms, a file path, the label, the comment's

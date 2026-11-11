@@ -3,7 +3,7 @@
 # YOUR MODEL. Use the model you used before: copy the provider, model, base_url and
 # api_key_env lines from your earlier repository's settings.yaml, and change nothing
 # else in this file. Any vendor's model with tool calling works. Hold it fixed for
-# the whole assignment: your stop latencies and your day queue are measured on it.
+# the whole assignment: the model is one of the five constants Part C holds.
 # The model is named here and in pricing.yaml, nowhere else.
 #
 #   Claude, through Anthropic's API:
@@ -20,8 +20,8 @@
 #
 # Then add your model's price line to pricing.yaml and run `make ping`.
 
-provider: openai-compatible
-model: gpt-4.1-mini
+provider: null
+model: null
 base_url: null
 api_key_env: null
 
@@ -37,10 +37,11 @@ effort: null
 # that actually served each call is recorded in the trace and priced.
 fallbacks: null
 
-# Hard ceilings, enforced by the harness outside your code.
-# Your own loop's token budget must sit below session_token_ceiling.
-session_token_ceiling: 400000      # one run
-lab_token_ceiling: 3500000         # every run in this assignment, summed from runs/_ledger.jsonl
+# Hard ceilings, enforced by the harness outside your code. A run's own ceiling is
+# its task's budget (run.py --budget, five times it for a batch); this one sits above
+# a batch's, so it never cuts a batch run short.
+session_token_ceiling: 1500000     # one run
+lab_token_ceiling: 20000000        # every run in this assignment, summed from runs/_ledger.jsonl
 
 # How many runs the runner executes at once. On a free tier or if you hit rate
 # limits, pass --jobs 1 to run.py rather than editing this file.

@@ -4,7 +4,6 @@ import json
 import re
 
 from harness.formats import format_triage_comment, parse_triage_comment
-from policy import disclosure
 from ways.common import code_tool
 
 MAX_TERMS = 3
@@ -53,7 +52,7 @@ def choose(ctx, issue: str, found: list[str]) -> tuple[str | None, str | None]:
 
 def post(ctx, label: str | None, file: str | None) -> None:
     code_tool(ctx, 2, "post_comment",
-              {"number": ctx.issue_number, "body": disclosure.add(format_triage_comment(label or "bug", file))})
+              {"number": ctx.issue_number, "body": format_triage_comment(label or "bug", file)})
 
 
 def run(ctx) -> None:

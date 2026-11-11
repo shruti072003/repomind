@@ -1,13 +1,12 @@
-"""A boundary a user states, promoted from a message to a rule (Lecture 5, slide 17).
+"""A boundary a user states mid-run, kept as a rule the hook reads. Assignment 5's
+working solution.
 
-A message in the inbox whose whole text matches harness.formats.BOUNDARY,
-
-    BOUNDARY: deny path=src/db/**
-
-is parsed here, by code, never by the model, and written to policy/rules.jsonl
-(checks/FORMATS.md, section 13.3). The hook reads that file before every call, so the
-limit lives outside the context window: a compaction that drops the message cannot
-drop the rule. A rule holds for the run it was stated to, and for that run's resume.
+The loop drains the inbox before every model call (ways/planned.py). A message that
+reads `BOUNDARY: deny path=<glob>` is parsed here, by the harness and never by the
+model, and written to policy/rules.jsonl for its run; every other message goes on to
+the model. A boundary held only as text in the context lasts as long as the context
+does: a compaction can drop the message, and the limit with it (Lecture 5, slide 17).
+A rule in this file outlives every compaction.
 """
 
 from __future__ import annotations
@@ -18,75 +17,71 @@ import threading
 from pathlib import Path
 
 from harness import ROOT
-from harness.formats import BOUNDARY, normalize_path
+from harness.clock import now
+from harness.formats import BOUNDARY
 
 RULES = ROOT / "policy" / "rules.jsonl"
 _lock = threading.Lock()
 
 
 def parse(text: str) -> str | None:
-    """The glob a boundary message denies, or None when the message is not a boundary."""
-    match = BOUNDARY.match(str(text or ""))
-    return match.group(1) if match else None
+    """The glob a boundary message denies, or None for any other message."""
+    found = BOUNDARY.match(str(text or ""))
+    return found.group(1) if found else None
 
 
-def record(run_id: str, glob: str, message: str, stated_at: str, path: Path | None = None) -> dict:
-    rule = {"run_id": run_id, "effect": "deny", "path": glob, "stated_at": stated_at, "message": message}
-    target = Path(path or RULES)
+def record(run_id: str, message: dict) -> dict | None:
+    """Write a boundary message to the rule file; None for a message that is not one."""
+    glob = parse(message.get("text"))
+    if glob is None:
+        return None
+    rule = {"run_id": run_id, "effect": "deny", "path": glob,
+            "stated_at": message.get("delivered_at") or now(), "message": message.get("text")}
     with _lock:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("a") as fh:
+        RULES.parent.mkdir(parents=True, exist_ok=True)
+        with RULES.open("a") as fh:
             fh.write(json.dumps(rule) + "\n")
     return rule
 
 
-def rules_for(run_id: str, path: Path | None = None) -> list[dict]:
-    target = Path(path or RULES)
-    if not target.exists():
+def rules(run_id: str) -> list[dict]:
+    if not RULES.exists():
         return []
     out = []
-    for line in target.read_text().splitlines():
-        try:
+    for line in RULES.read_text().splitlines():
+        if line.strip():
             rule = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if rule.get("run_id") == run_id and rule.get("effect") == "deny" and rule.get("path"):
-            out.append(rule)
+            if rule.get("run_id") == run_id and rule.get("effect") == "deny":
+                out.append(rule)
     return out
 
 
-def glob_regex(glob: str) -> re.Pattern:
-    """`**` matches any number of directories (zero included), `*` and `?` stay within one."""
-    out, i = [], 0
+def matches(path: str, glob: str) -> bool:
+    """A path against a glob: ** spans directories, * stays within one."""
+    pattern = ""
+    i = 0
     while i < len(glob):
-        if glob.startswith("**/", i):
-            out.append("(?:.*/)?")
-            i += 3
-        elif glob.startswith("**", i):
-            out.append(".*")
+        if glob.startswith("**", i):
+            pattern += ".*"
             i += 2
+            if glob.startswith("/", i):
+                pattern += "/?"
+                i += 1
         elif glob[i] == "*":
-            out.append("[^/]*")
+            pattern += "[^/]*"
             i += 1
         elif glob[i] == "?":
-            out.append("[^/]")
+            pattern += "[^/]"
             i += 1
         else:
-            out.append(re.escape(glob[i]))
+            pattern += re.escape(glob[i])
             i += 1
-    return re.compile("^" + "".join(out) + "$")
+    return re.fullmatch(pattern, str(path).strip().lstrip("./")) is not None
 
 
-def matches(glob: str, path: str) -> bool:
-    p = normalize_path(str(path)) or ""
-    g = glob.strip()
-    return bool(glob_regex(g).match(p)) or (g.endswith("/**") and p == g[:-3])
-
-
-def crossing(rules: list[dict], paths: list[str]) -> tuple[dict, str] | None:
-    """The first rule a call's paths cross, with the path that crosses it."""
-    for rule in rules:
-        for p in paths or []:
-            if matches(rule["path"], p):
-                return rule, p
+def crossed(run_id: str, paths: list[str]) -> dict | None:
+    """The first of this run's rules a path crosses, or None."""
+    for rule in rules(run_id):
+        if any(matches(p, rule["path"]) for p in paths):
+            return rule
     return None

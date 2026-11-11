@@ -59,6 +59,11 @@ EVENT_FIELDS = {
     "store_read": ("issue", "records"),              # Assignment 4: a read of the memory store, the IDs it returned
     "not_determined": ("step", "question"),          # Assignment 5: a question the run's evidence leaves open
     "escalation": ("signal", "packet"),              # Assignment 5: the run stopped to ask; the packet's path
+    "worker_return": ("worker", "contract", "valid", "errors"),   # Assignment 6: what a worker sent back, checked
+    "wait": ("waiter", "on", "what"),                # Assignment 6: an agent waits on another agent's output
+    "worker_stopped": ("worker", "reason"),          # Assignment 6: a worker the coordinator stopped, and why
+    "agent_end": ("terminal_reason", "detail"),      # Assignment 6: why one agent's loop stopped (ctx.agent's trace.end)
+    "combined_check": ("passed", "violations"),      # Assignment 6: the check of the combined end state
 }
 
 # Assignment 5: the ten actions the autonomy policy governs, by the names Lecture 5
@@ -82,6 +87,20 @@ CHECKPOINT_FIELDS = ("plan", "step_status", "completed_calls", "findings", "curr
 # Assignment 4, Part F: on these issues, the development issues, the harness keeps a
 # request record, runs/<run_id>.requests.jsonl (checks/FORMATS.md, section 12.10).
 RECORDED_ISSUES = (4191, 4192)
+
+# Assignment 6 (checks/FORMATS.md, section 14). A task is one issue or a batch of five.
+TASK_KINDS = ("single", "batch")
+# The fields every worker's return carries, whatever else your schema adds (section 14.4),
+# and the three values of its status (slide 13).
+CONTRACT_FIELDS = ("result", "status", "searched", "not_searched", "calls_used", "could_not_determine")
+CONTRACT_STATUSES = ("found", "candidate", "out_of_budget")
+# The arms of Part C, by the way each runs.
+ARMS = {"agent": "S", "split": "M", "splus": "S_plus"}
+# The values reports/LAB_06.json uses (section 14.8).
+GATE_VERDICTS = ("pass", "fail", "not_reached")
+ANOMALIES = ("lost_update", "write_skew", "deadlock", "misalignment", "none")   # none: one agent got its own part wrong
+MAST_CATEGORIES = ("system_design", "inter_agent_misalignment", "task_verification")
+TOPOLOGIES = ("single", "split")
 
 # Line types the harness writes itself; trace.event cannot use them. A resumed run's
 # trace goes on after a resume line (Assignment 4).

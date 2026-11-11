@@ -41,6 +41,18 @@ Assignment 5 adds two kinds of event, and two terminal reasons, held and stopped
     trace.event("not_determined", step=..., question=...)   # a question the evidence leaves open
     trace.event("escalation", signal=..., packet=...)       # the run stopped to ask; the packet's path
 
+Assignment 6 adds a trace per agent, for a run that has several (checks/FORMATS.md,
+section 14.3). ctx.agent("worker-4402", parent="coordinator") gives an agent its
+trace, an AgentTrace: every line it writes carries `agent` and `parent`, the
+coordinator's parent being None, and its end() writes an agent_end line, so one
+worker's loop stopping never ends the run. Five kinds of event are new:
+
+    trace.event("worker_return", worker=..., contract={...}, valid=True, errors=[])
+    trace.event("wait", waiter=..., on=..., what=...)       # an agent waits on another's output
+    trace.event("worker_stopped", worker=..., reason=...)   # a worker the coordinator stopped
+    trace.event("combined_check", passed=..., violations=[...])
+    agent_end                                              # written by an AgentTrace's end()
+
 A run killed by run.py --die-after-step or --die-during-step has no run_end line.
 `python run.py --resume <run_id>` reopens its trace and goes on after a resume
 line, so one file holds both halves of the run; from Assignment 5 it also reopens a
@@ -148,6 +160,8 @@ class TraceWriter:
         Other kinds are yours, as long as they are not a line type the harness writes."""
         if not isinstance(kind, str) or not kind.isidentifier():
             raise ValueError(f"event kind must be a plain name such as 'off_plan', not {kind!r}")
+        if kind == "agent_end":
+            raise ValueError("agent_end is written by an agent's trace.end(terminal_reason, detail)")
         if kind in RESERVED_TYPES:
             raise ValueError(f"{kind!r} is a line the harness writes; use trace.{kind}() or another kind")
         clash = {"run_id", "t", "type"} & set(fields)
@@ -171,6 +185,11 @@ class TraceWriter:
         self._ended = True
         self._write({"type": "end", "terminal_reason": terminal_reason, "detail": detail})
 
+    def agent(self, agent: str, parent: str | None = None) -> "AgentTrace":
+        """Assignment 6: one agent's trace, writing to this file. Use ctx.agent(...), which
+        gives the agent its client too."""
+        return AgentTrace(self, agent, parent)
+
     # -- for the runner ---------------------------------------------------------------
     @property
     def ended(self) -> bool:
@@ -189,6 +208,46 @@ class TraceWriter:
         self._write({"type": "run_end", "elapsed_s": round(time.monotonic() - self._t0, 3),
                      "totals": totals, "error": error})
         self.close()
+
+
+class AgentTrace(TraceWriter):
+    """One agent's lines in the run's trace (Assignment 6, checks/FORMATS.md, section 14.3).
+
+    The same methods as the run's trace, writing to the same file: model_call,
+    tool_call, plan and event lines carry `agent` and `parent`. end() records why this
+    agent's loop stopped as an agent_end line and never ends the run, so a worker can
+    run Assignment 1's run_loop unchanged."""
+
+    def __init__(self, root: TraceWriter, agent: str, parent: str | None = None):
+        if not isinstance(agent, str) or not agent.strip():
+            raise ValueError("an agent's ID is a non-empty string, such as 'coordinator' or 'worker-4402'")
+        if parent is not None and (not isinstance(parent, str) or parent == agent):
+            raise ValueError(f"an agent's parent is another agent's ID, or None for the coordinator; not {parent!r}")
+        self.root = root
+        self.path, self.run_id = root.path, root.run_id
+        self.agent, self.parent = agent, parent
+        self._ended = False
+
+    def _write(self, record: dict) -> None:
+        self.root._write({**record, "agent": self.agent, "parent": self.parent})
+
+    def end(self, terminal_reason: str, detail: str = "") -> None:
+        """Why this agent's loop stopped. It never ends the run."""
+        if terminal_reason not in TERMINAL_REASONS:
+            raise ValueError(f"unknown terminal_reason {terminal_reason!r}; see harness.formats.TERMINAL_REASONS")
+        if self._ended:
+            raise RuntimeError(f"{self.agent}'s trace.end() was already called")
+        self._ended = True
+        self._write({"type": "agent_end", "terminal_reason": terminal_reason, "detail": detail})
+
+    def agent(self, agent: str, parent: str | None = None) -> "AgentTrace":
+        return AgentTrace(self.root, agent, parent)
+
+    def close(self) -> None:          # the run's trace closes, not an agent's
+        pass
+
+    def run_end(self, totals: dict, error: str | None) -> None:
+        raise RuntimeError("the runner writes run_end on the run's trace, not on an agent's")
 
 
 def read_trace(path: Path) -> list[dict]:

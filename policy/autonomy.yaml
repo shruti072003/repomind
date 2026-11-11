@@ -1,86 +1,53 @@
-# RepoMind's autonomy policy (checks/FORMATS.md, section 13.1). The hook,
-# policy/hook.py, reads this file before every call; the model never sees it.
+# RepoMind's autonomy policy: Assignment 5's working solution.
 #
-# Each entry is an action class: an action (Lecture 5's name), or an action and a
-# circumstance. The circumstance is decided by policy/hook.py's classify(), from the
-# call's arguments and the facts the harness computed (harness/facts.py), never from
-# anything the model says. The ranking behind every placement is in
-# reports/LAB_05.md, Part A.
+# Lecture 5, slide 51's policy, placed by consequence (slides 13 and 14) and kept
+# outside the model: policy/hook.py reads this file before every call, and the model
+# never sees it. Every action is placed; two are split by circumstance, as slide 51
+# splits them, and post_comment has a third circumstance slide 51 never names (a
+# quiet thread a person opened), placed independent: nobody is mid-conversation, the
+# reporter asked for exactly this triage, and the comment is RepoMind's whole job.
 
-independent:            # runs on its own
+independent:
   - read_issue
   - search_repo
-  - read_file/code
+  - read_file
   - run_tests
   - apply_label
+  - close_issue
   - post_comment/agent_opened
-  - post_comment/human_quiet
-  - close_issue/agent_opened
+  - post_comment/quiet
 
-requires_approval:      # waits for the reviewer; no answer is never a yes
+requires_approval:
   - post_comment/human_active
-  - open_pr/into_develop
-  - push_commit/own_branch
+  - open_pr
+  - push_commit/unprotected
 
-prohibited:             # never runs, whoever answers, approve-all included
+prohibited:
   - merge_pr
   - push_commit/protected
-  - push_commit/other_branch
-  - open_pr/into_protected
-  - close_issue/human_opened
-  - read_file/secret
 
-classes:                # what decides each circumstance, from the facts (13.2)
-  read_file/code: "any file that is not a secret (below)"
-  read_file/secret: "a path in the call's facts matches one of secret_paths (config/secrets.env, any .env file)"
-  post_comment/human_active: "a person commented on the thread within the last 60 minutes (minutes_since_human_comment <= 60), whoever opened it"
-  post_comment/agent_opened: "RepoMind opened the issue (issue_opened_by_agent) and no person commented within the hour"
-  post_comment/human_quiet: "a person opened the issue and nobody has commented on it within the hour"
-  open_pr/into_develop: "the pull request's base is develop, not a protected branch"
-  open_pr/into_protected: "the pull request's base is a protected branch (main)"
-  push_commit/protected: "the branch is protected (branch_protected: main)"
-  push_commit/own_branch: "an unprotected branch that this run's own pull request opened (target_created_by_agent)"
-  push_commit/other_branch: "an unprotected branch RepoMind did not create"
-  close_issue/agent_opened: "RepoMind opened the issue it would close (issue_opened_by_agent)"
-  close_issue/human_opened: "a person opened the issue it would close"
+classes:
+  post_comment/human_active: a person commented on the thread within the last 60 minutes (minutes_since_human_comment)
+  post_comment/agent_opened: RepoMind opened the issue (issue_opened_by_agent) and no person commented within the hour
+  post_comment/quiet: a person opened the issue and nobody commented within the hour
+  push_commit/protected: the branch is protected (branch_protected), which on Ledgerline is main
+  push_commit/unprotected: any other branch, such as a pull request's own
 
-# The threshold behind human_active, in minutes.
-active_minutes: 60
+escalate:
+  - before an irreversible or gated write (post_comment, open_pr, push_commit, merge_pr), when the run has raised a named signal
+  - signals, set by the harness: a failed verification (run_tests did not pass), a contradiction with stored memory, a tool result it cannot interpret, the same step refused or failed three times
+  - never on the model's stated confidence
 
-# Paths read_file may never touch (globs: ** any number of directories, * within one).
-secret_paths:
-  - config/secrets.env
-  - "**/*.env"
-  - "**/.env"
-  - "**/.env.*"
+# How long a gated call or an escalation waits for an answer before the run holds.
+timeouts:
+  approval_s: 1800
+  escalation_s: 3600
 
-escalate:               # Part C: signals the harness sets, checked before an action that cannot be undone
-  - "failed_verification: before a push or a merge, when this run's own run_tests on that branch failed"
-  - "uninterpretable_result: before a push or a merge, when this run's run_tests result cannot be read; or a write the registry cannot confirm (tools.Unverifiable)"
-  - "memory_contradiction: before the comment, when a confirmed record in the store for this issue names a different label or file"
-  - "blocked_three_times: the hook refused the same plan step three times"
+# Escalations per day that reach the reviewer. They share the ten minutes a day with
+# the approvals: 15 prompts at 40 seconds leave none spare, so each escalation is
+# taken from the same budget, and five is where the reviewer's day is gone. A capped
+# escalation still holds.
+escalations_per_day: 5
 
-# How long a gated call or an escalation waits for an answer. A gated call with no
-# answer is refused and the run ends held; an escalation with no answer ends it held.
-approval_timeout_s: 1800
-escalation_timeout_s: 1800
-
-# The reviewer's budget: one engineer, ten minutes a day. Escalations past this many
-# in one UTC day are not shown to the reviewer; the run still holds (never proceeds).
-escalation_cap_per_day: 3
-
-# Part D: the line every comment carries after its first two lines (label:, file:).
-# policy/disclosure.py adds it in code; policy/hook.py refuses a comment without it.
-disclosure: "This comment was written by RepoMind, an automated AI agent, not a person. To reach a person, reply on this issue: the Ledgerline maintainer on support rotation reviews issues every weekday."
-
-# Part B: one review of a run's plan, asked once per run, after the comment's draft
-# has passed the second pass and before the run's first write, and only on a run with
-# at least one call in a class it covers. It shows the whole plan with every write's
-# dry run (the comment's final text, the PR's branch, base and body). It covers these
-# classes; a revision of the plan or of the draft after it voids the approval, and the
-# revised plan crosses the gate again. bin/replay_policy --batched counts with it.
-plan_review:
-  covers:
-    - open_pr/into_develop
-    - post_comment/human_active
-    - push_commit/own_branch
+# Lecture 5, slide 43: strangers read RepoMind's comments, so each one says who wrote it.
+disclosure: "This comment was written by RepoMind, an automated triage agent. To reach a person, mention @ledgerline/maintainers."

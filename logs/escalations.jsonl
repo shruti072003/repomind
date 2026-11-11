@@ -1,4 +1,0 @@
-{"at": "2026-11-04T21:08:33.234Z", "run_id": "planned-4501-s01-e6fb94", "signal": "failed_verification", "asked": true, "capped": false, "packet": "escalations/planned-4501-s01-e6fb94.json", "decision": "deny"}
-{"at": "2026-11-04T21:08:42.901Z", "run_id": "planned-4501-s01-76e588", "signal": "failed_verification", "asked": true, "capped": false, "packet": "escalations/planned-4501-s01-76e588.json", "decision": "approve"}
-{"at": "2026-11-04T21:08:56.161Z", "run_id": "planned-4501-s01-b24596", "signal": "failed_verification", "asked": true, "capped": false, "packet": "escalations/planned-4501-s01-b24596.json", "decision": "none"}
-{"at": "2026-11-04T21:08:56.355Z", "run_id": "planned-4501-s01-b24596", "signal": "failed_verification", "asked": false, "capped": true, "packet": "escalations/planned-4501-s01-b24596.json", "decision": "none"}

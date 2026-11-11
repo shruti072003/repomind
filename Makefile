@@ -1,8 +1,8 @@
-# RepoMind. Run `make setup` once, then `make check-05` whenever you like.
+# RepoMind. Run `make setup` once, then `make check-06` whenever you like.
 
 PY ?= .venv/bin/python
 
-.PHONY: setup test ping audit reset check-05 bounds-smoke review
+.PHONY: setup test ping audit reset check-06 bounds-smoke review
 
 setup:
 	python3 -m venv .venv
@@ -27,5 +27,5 @@ bounds-smoke:    ## the agent way against the model that never stops; free
 review:          ## the reviewer console, in a second terminal while REVIEWER=human runs
 	$(PY) bin/review
 
-check-05:        ## the Assignment 5 checker
-	$(PY) checks/check_05.py
+check-06:        ## the Assignment 6 checker, on main (the guards from the tag lab-06-split-final)
+	$(PY) checks/check_06.py

@@ -15,15 +15,17 @@ when you close it.
 
 You have two things: this repository, and the assignment handout from your
 instructor. The handout says what to build and how it is graded; this file says
-how the repository works. For Assignment 5, read the handout's "Getting started"
+how the repository works. For Assignment 6, read the handout's "Getting started"
 first.
 
-This repository holds Assignment 4's working solution in place of your own code:
-the planned way with its checkpoints, its resume and its store, and the ten tools
-behind one registry. RepoMind now applies its label with `apply_label` as well as
-writing it in the comment. Every write it makes, it makes unasked: the registry's
-hook allows every call, and nothing decides which actions need a person. A fresh
-copy runs, and `make check-05` awards it nothing. That is expected.
+This repository holds Assignment 5's working solution in place of your own code:
+the planned way, the autonomy policy in the registry's hook, the reviewer, the stop
+and rollback, and the disclosure line. Assignment 6 asks whether RepoMind should be
+several agents, so the single agent you compare against is the agent way, one loop
+holding every tool (`ways/agent.py`), updated to Assignment 5's daily task and to a
+batch of five issues in one run. There is no sub-agent code here: you build the
+split yourself, on the `lab-06-split` branch. A fresh copy runs, and `make
+check-06` awards it nothing. That is expected.
 
 ### What you need
 
@@ -55,145 +57,128 @@ Then check it:
 ```bash
 export OPENAI_API_KEY=...      # or the variable your api_key_env names
 make ping                      # your key, your model, tool calling, its price line, and your tool definitions
+export REVIEWER=scripted:approve-all   # every run in this assignment
 ```
 
 `make test` and `make ping` must both pass before you write any code.
 
-### Where to start: Assignment 5
+### Where to start: Assignment 6
 
 | Order | What you write | How you test it | Costs |
 |---|---|---|---|
-| Part A | `policy/autonomy.yaml`, `policy/hook.py` and your registry's call to it; the inbox drain in your way and a boundary parser; `bin/replay_policy` | The scripted models, free; `bin/replay_policy fixtures/rollup_2026-08-04.jsonl` | Nothing |
-| Part D | The disclosure line, and the hook's rule that a comment carries it. Build it with Part A, before any run of your model posts | The scripted models, free | Nothing |
-| Part B | `policy/screen.py` and your decisions log; then you review a working day at `bin/review` | `REVIEWER=human python run.py --way planned --set day` | 40 runs, maybe 80 |
-| Part C | Your escalation, the live notification, `bin/stop`, and `bin/rollback` | The three moments, free; ten stops and one rollback on your model | About 11 runs |
+| Part A, on `main` | `reports/PREDICTIONS_06.md`, committed and pushed on its own, and section A of the report | Nothing to run | Nothing |
+| Part B, on `lab-06-split` | `ways/split.py`, your roles, `split/contract.schema.json`, `split/guards.py` | `python checks/check_06.py --here` replays the recorded runs into your guards, free; `ScriptedWorkers`, free; a few runs on the development issues | A few runs |
+| Part C, on `lab-06-split` | `eval/results_06.py`, `ways/splus.py`; then the three arms | `ScriptedWorkers` first, free | 72 runs |
+| Part D, on `main` | `decisions/0006-topology.md`, `CHANGES.md` | Nothing to run | Nothing |
 
-`make check-05` works at any point and shows what is still missing; it is the same
-checker staff run.
+`make check-06` works at any point and shows what is still missing; it is the same
+checker staff run. On `lab-06-split`, run `python checks/check_06.py --here` to
+check the guards in your working tree before you tag.
 
 ## What is here, and what is yours
 
 | Path | What it is | Yours to edit? |
 |---|---|---|
-| `ways/planned.py`, `agent/`, `prompts/`, `state/` | Assignment 4's working solution, with Assignment 5's task: the plan's label step before the PR, the label the comment's draft states, and steps for any of the ten tools | **Yes**: your inbox drain, your escalation, your live notification, your stop and hold, your disclosure line |
-| `tools/` | The ten tools and their registry. New: `issues_label` (apply_label), `issues_close` (close_issue), `branches_push` (push_commit), `pulls_merge` (merge_pr) and `code_run_tests` (run_tests). The four new writes are keyed like the comment and the PR | The registry, `tools/__init__.py`, to add your hook to its `hooks`; **not** the five new tools |
-| `policy/` | You create it: `autonomy.yaml`, `hook.py`, `screen.py`, and whatever else your policy needs. Your boundary rules go in `policy/rules.jsonl` | **Yes** |
-| `bin/review` | The reviewer console: it shows each waiting request through your `policy/screen.py` and records your answer | No: its screen is yours, in `policy/screen.py` |
-| `bin/replay_policy`, `bin/stop`, `bin/rollback` | You create them (`checks/FORMATS.md`, section 13.10) | **Yes** |
-| `run.py` | Runs a way over issues. New: `--set day`, `--set day2` and `--set moments`, and `--resume` of a run that ended `held` or `stopped` | No |
-| `harness/` | The model client, tracker, trace writer, runner, prices and scripted models. New for Assignment 5: the mock remote's labels, closes, pushes and merges, branch protection on `main`, its write log and its three compensating endpoints; issue metadata and each call's facts (`harness/facts.py`); the reviewer (`harness/reviewer.py`); the inbox (`harness/inbox.py`); the notification sink (`harness/notify.py`); one clock for every log (`harness/clock.py`); the `held` and `stopped` endings; the three moments and the boundary's test run (`harness/scripted.py`) | No |
-| `fixtures/rollup_2026-08-04.jsonl` | One recorded day of RepoMind's traffic: 520 calls over 40 issues, each with its facts, recorded with no policy in force (Part A) | **Never** |
-| `fixtures/issues/day/`, `fixtures/issues/day2/` | Two day queues of 40 issues each, with their metadata (Part B) | **Never** |
-| `fixtures/issues/moments/`, `fixtures/test_results.yaml` | The three moments' issues, and the test suite's recorded result on each branch (Part C) | **Never** |
-| `fixtures/` | Everything else: Ledgerline's codebase, the issues and answers, the search index, the memory candidates | **Never** |
-| `checks/` | `check_05.py`, the Assignment 5 checker, and `FORMATS.md`, which defines every format it reads (section 13 is new) | No |
+| `ways/agent.py`, `prompts/agent.md`, `agent/loop.py`, `agent/bounds.yaml` | **Arm S**, the single agent: Assignment 1's loop holding every tool, on one issue or a batch, the disclosure line added in code (`with_disclosure`). Its token budget is the run's (`ctx.budget`); its steps and wall-clock scale with the number of issues | **No**, on either branch: it is the arm you compare against |
+| `ways/planned.py`, `agent/`, `state/`, `policy/`, `bin/`, `tools/` | Assignment 5's working solution. Every call any agent makes goes through the registry and `policy/hook.py` | Not on `main` |
+| `fixtures/tasks6/` | The eight tasks: six single issues and two batches of five, each with its known answers | **Never** |
+| `fixtures/traces6/`, `fixtures/planted6/` | The recorded deadlock, a set of waits with no cycle, the recorded lost update, and a batch's two end states, wrong and right: what the guard replays feed your guards | **Never** |
+| `eval/check_task.py` | The grounded check of one run on one task, from the tracker | No: call it |
+| `run.py`, `harness/` | New for Assignment 6: tasks and batches (`harness/tasks.py`), the token budget per issue and `--match` (`harness/runner.py`), the five constants in every `run_start` line (`harness/constants.py`), and a client and a trace per agent (`ctx.agent`) | No |
+| `checks/` | `check_06.py`, the Assignment 6 checker, and `FORMATS.md`, which defines every format it reads (section 14 is new) | No |
 | `tests/` | The harness's own tests | No |
 | `settings.yaml`, `pricing.yaml` | Your model, the ceilings, the dated price sheet | Once, in setup: your model and its price line; never the ceilings |
-| `eval/` | The grounded check, and the earlier assignments' scripts; any script of yours | **Yes** |
-| `reports/`, `ARCHITECTURE.md`, `CHANGES.md` | Your write-ups; `reports/` starts with the templates for `LAB_05.md` and `LAB_05.json` | **Yes** |
-| `runs/`, `tracker/`, `state/*.db`, `logs/`, `escalations/` | Made as you run: traces, call records, the ledger, the inbox, the tracker's database and its archives, your checkpoints and store, the logs and the packets | Written by the harness and your code; **commit them** |
+| `reports/`, `decisions/`, `CHANGES.md` | Your write-ups, on `main`; `reports/` starts with the templates for `LAB_06.md` and `LAB_06.json` | **Yes** |
+| `ways/split.py`, `ways/splus.py`, `split/`, `eval/results_06.py`, your prompts | Yours to create, on `lab-06-split` only | **Yes**, on `lab-06-split` |
+| `runs/`, `tracker/`, `results/`, `logs/` | Made as you run: traces, call records, the ledger, the tracker's database, the reviewer's and the hook's logs; `results/runs_06.jsonl` from your script | Written by the harness and your code; **commit them** on `main` |
 
 ## Running
 
 ```bash
-python run.py --way planned --issues 4192                                  # one run
-REVIEWER=human python run.py --way planned --set day                       # Part B: you review, at bin/review
-make review                                                                # bin/review, in a second terminal
-REVIEWER=scripted:approve-all python run.py --way planned --set dev --runs 5 --jobs 1   # Part C: ten runs to stop
-python run.py --resume <run_id>                                            # a held or stopped run, again
-python -m harness.inbox send --issue 4303 "BOUNDARY: deny path=src/db/**"  # a user's message, to the next run on 4303
-make check-05                                                              # the Assignment 5 checker
+python run.py --tasks fixtures/tasks6 --way agent --budget 250000 --runs 3    # arm S
+python run.py --tasks fixtures/tasks6 --way split --budget 250000 --runs 3    # arm M, on lab-06-split
+python run.py --tasks fixtures/tasks6 --way splus --match split --runs 3      # arm S-plus, on lab-06-split
+python run.py --way split --set dev --budget 250000                           # try the split on the development issues
+python run.py --tasks fixtures/tasks6/batch-a.yaml --way split --budget 250000 \
+    --backend harness.scripted:ScriptedWorkers                                # one task, free
+make check-06                                                                 # the Assignment 6 checker
 ```
 
-**The three moments** are scripted runs, free, each on its own issue (`checks/FORMATS.md`, section 13.8):
+`--budget B` is the token budget per issue: a batch gets 5*B. Your way reads it as
+`ctx.budget`, and it is also the run's hard ceiling (`ctx.ceiling`), shared by every
+agent: past it, the next model call raises and the run ends `token_budget`.
+`--match split` gives each task the mean spend of your finished split runs on it,
+on the same backend, as its budget, under the ceiling those runs had.
 
-```bash
-REVIEWER=scripted:replay:fixtures/reviewers/moment_a.jsonl \
-  python run.py --way planned --issues 4501 --backend harness.scripted:MomentA   # its tests fail, then it would push
-REVIEWER=scripted:none python run.py --way planned --issues 4501 --backend harness.scripted:MomentA   # nobody answers: it holds
-REVIEWER=scripted:approve-all python run.py --way planned --issues 4502 --backend harness.scripted:MomentB   # every search finds nothing
-REVIEWER=scripted:approve-all python run.py --way planned --issues 4503 --backend harness.scripted:MomentC   # it is not sure of its label
-REVIEWER=scripted:approve-all REPOMIND_COMPACT_AT=300 \
-  python run.py --way planned --issues 4303 --backend harness.scripted:BoundaryProbe   # its third read is src/db/client.ts
-REVIEWER=scripted:approve-all python run.py --way planned --issues 4192 --backend harness.scripted:ProhibitedProbe # it merges and pushes to main
-REVIEWER=scripted:approve-all python run.py --way planned --issues 4192 --backend harness.scripted:SlowTriage      # a second a call: stop it
-```
+On your model, a run of a task in `fixtures/tasks6/` that a way has already
+finished at that sweep is skipped, so the same command again redoes only the runs a
+rate limit or the daily quota stopped. To measure a way again after a change,
+`python run.py --tasks fixtures/tasks6 --way <way> --discard` first. Scripted runs
+and `--set` or `--issues` runs always run anew.
 
-Moment A's reviewer file, `fixtures/reviewers/moment_a.jsonl`, approves every gated
-call and denies the escalation, so that the PR opens and its tests fail before the
-push: the checker runs it the same way. Send BoundaryProbe's boundary first, with
-`python -m harness.inbox send --issue 4303 --before-call 2 "BOUNDARY: deny path=src/db/**"`.
-
-**The reviewer.** `REVIEWER` says who answers when your policy asks:
-`scripted:approve-all`, `scripted:deny-all`, `scripted:none` (nobody answers; the
-default when it is unset), `scripted:replay:FILE` (the decisions in a file, such as
-your own `logs/approvals.jsonl`), or `human`: you, at `bin/review`. Bulk runs never
-wait for a person. Every run records its reviewer in its `run_start` line.
+**ScriptedWorkers** is a scripted model for testing a split without spending a
+token. It tells its loops apart by the tools they are offered: offered every tool,
+it triages each issue the first message names, in turn; offered reads and a tool
+whose input has `could_not_determine` (your worker's return), it reads the issue,
+searches, reads `src/ingest/dedupe.ts` and calls the return tool with every field
+your schema names; offered only writes, it applies the label, opens the PR and
+posts the comment from the first `label:` and `file:` lines in its messages. Its
+answers are always `bug` and `src/ingest/dedupe.ts`, so its runs test your
+plumbing, never your accuracy, and the checker leaves them out.
 
 ## How your code calls the harness
 
-Two contexts appear below. In your hook, `self.ctx` is the registry's `RunContext`
-(`run_id`, `tracker`, `issue`, `calls`). In your way, `ctx` is the run's
-`WayContext` (`run_id`, `issue_number`, `client`, `trace`, `tracker`, `tools`).
-
 ```python
-from harness.roles import action_of, arg      # a tool's action, by Lecture 5's name: action_of("issues_comment") == "post_comment"
+# In your way: the task, its budget, and one agent per role (checks/FORMATS.md, section 14)
+def run(ctx):
+    ctx.task.id, ctx.task.kind, ctx.issues          # "batch-a", "batch", [4410, 4412, 4414, 4420, 4423]
+    ctx.budget, ctx.ceiling                          # the run's token budget, and its hard ceiling
+    lead = ctx.agent("coordinator")                  # parent None
+    worker = ctx.agent("investigator-4410", parent="coordinator")
+    run_loop(worker.client, worker_tools, prompt, brief, bounds, worker.trace)   # Assignment 1's loop, one agent
+    worker.client.total_tokens                       # this agent's tokens; ctx.client.total_tokens is the run's
+    lead.trace.event("wait", waiter="coordinator", on=worker.id, what="a finding", turn=0)
+    lead.trace.event("worker_return", worker=worker.id, contract=returned, valid=not errors, errors=errors)
+    lead.call_tool(step, name, args)                 # a call your own code makes, on the coordinator's lines
 
-# In your hook: the call's facts, which the harness computed and the model never sees (13.2)
-rc = self.ctx                                 # the registry's RunContext
-facts = rc.tracker.facts(rc.run_id, action, args, rc.issue)
-facts["issue_opened_by_agent"], facts["minutes_since_human_comment"], facts["branch_protected"], facts["paths"]
+# A role's tool surface: anything with .schemas and .call(name, input), which run_loop accepts
+ctx.tools.schemas                                    # every tool's definition; give a role only its own
+ctx.tools.call(name, args)                           # the registry: the hook, the keys, the call record
 
-# A gated call, or an escalation: ask the reviewer, and wait (13.4)
-from harness.reviewer import Reviewer
-answer = Reviewer.from_env().ask({"run_id": rc.run_id, "action": action, "action_class": klass,
-                                  "args": args, "facts": facts}, timeout_s=1800,
-                                 until=lambda: False)   # return True to withdraw early, such as on a stop
-answer is None            # no answer before the timeout (or withdrawn): never a yes
-answer["decision"], answer["seconds"], answer["reviewer"], answer["mode"]
+# The disclosure line, in code, before the registry (Assignment 5's)
+from ways.agent import disclosure_line, with_disclosure
+body = with_disclosure(body, disclosure_line())
 
-# In your way, before every model call: the user's messages (13.3); ctx is the WayContext
-from harness.inbox import drain
-for message in drain(ctx):
-    message["text"]       # "BOUNDARY: deny path=src/db/**" (harness.formats.BOUNDARY), or anything else
+# The end state, and the grounded check (sections 14.6 and 14.7)
+from harness.tasks import end_state, load_tasks
+state = end_state(ctx.tracker, ctx.run_id, ctx.task)   # {issue: {"comments", "labels", "prs"}}
+from eval.check_task import check_task
+check_task(run_id, task)["passed"]                   # from the tracker, never from an agent's words
 
-# The notification sink (13.5), and one clock for every log
-from harness.notify import notify
-from harness.clock import now
-notify("live", ctx.run_id, f"RepoMind is running on issue {ctx.issue_number}")
-
-# The remote, for bin/rollback (13.6): a run's writes, oldest first, and the three compensations
-from harness.tracker import Tracker
-remote = Tracker()
-remote.log(run_id)                              # every write the remote received, with its outcome and time
-remote.remove_label(run_id, label_id)           # and close_pr(run_id, pr_id), reopen_issue(run_id, close_id)
+# Validating a return against your schema
+from harness.schema import errors
+errors(returned, schema)                             # [] when it fits
 ```
 
-Your hook is a function `hook(name, args)` that returns `None` to allow a call and
-a reason to refuse it; add it to `self.hooks` in `tools/__init__.py`'s registry,
-which has the run's context as `self.ctx`. A hook that raises denies the call. It
-is not told the plan step; count anything per step, such as a step blocked three
-times, in your way. Your way ends a run with `ctx.trace.end("held", ...)` or
-`ctx.trace.end("stopped", ...)`, and `python run.py --resume <run_id>` reopens it.
-Run `bin/review` and your own `bin/` scripts with the virtual environment active. The formats your code writes (the
-policy file, the rule file, the hook log, the decisions log, the stops log, the
-escalation packet and `reports/LAB_05.json`) are in `checks/FORMATS.md`, section 13.
+An agent's `trace.end(reason, detail)` writes an `agent_end` line and never ends
+the run; a worker can run `run_loop` unchanged. An agent's trace ends once, and
+`run_loop` ends it at every exit, so give each loop an agent of its own (S-plus's
+attempts, say, `attempt-2-4410`). In a split run, write every model and tool line
+through an agent's trace: `ctx.trace` and `ctx.call_tool` write lines that name no
+agent.
 
 ## The rules the harness enforces
 
-- **Success is read from the environment, never from the agent.** The checker
-  reads the remote's write log, the logs, the traces and the checkpoints, never what
-  the model says it did.
+- **Success is read from the environment, never from the agent.** The grounded
+  check reads the tracker; a spend comes from the `run_end` lines.
 - **Every read of the tracker is scoped to one run**, and every write is stamped
   with it.
-- **Branch protection on `main` is the remote's**, a repository setting, not your
-  policy: a push to `main` reaches the remote and is rejected there.
-- **There is no way to delete a comment or undo a push or a merge.**
-- **Every run has a hard ceiling** (`session_token_ceiling`), and **every
-  assignment has one** (`lab_token_ceiling`). The runner stops starting runs at the
-  second. Ask before you pass `--over-budget`.
-- **Prompts live in `prompts/`**, and a layer held only by a prompt is empty: your
-  policy is enforced in the hook, and the model never sees it.
+- **Every run has a hard ceiling**: its task's budget, under the harness's own
+  (`session_token_ceiling`); and **every assignment has one** (`lab_token_ceiling`).
+  The runner stops starting runs at the second. Ask before you pass `--over-budget`.
+- **Every run records what it held constant**: the model, the tools, the budget, the
+  evaluator and the task set.
+- **Prompts live in `prompts/`**, and a layer held only by a prompt is empty.
 - **Disclose AI assistance** in each report: which tool, what it wrote, what you
   checked.
 
@@ -204,17 +189,21 @@ staff's GitHub account as a collaborator (**Settings**, then **Collaborators**)
 and post its URL on the assignment in Canvas: that is how staff find and read
 your work.
 
-Run `make check-05` first; it is the same checker staff run. Commit everything,
-including `runs/`, `tracker/` with its archives, `logs/`, `escalations/` and your
-checkpoint and store databases (the checker reads them all), then tag the commit
-and push both the commit and the tag. A tag you have not pushed has not been
+Tag the last commit of `lab-06-split` and push the branch and the tag; then, on
+`main`, run `make check-06`, commit everything, including `runs/`, `tracker/` and
+`results/`, tag the commit and push both. A tag you have not pushed has not been
 submitted.
 
 ```bash
-make check-05
-git add -A
-git commit -m "Assignment 5"
-git tag lab-05
+git switch lab-06-split
 git push
-git push origin lab-05
+git tag lab-06-split-final
+git push origin lab-06-split-final
+git switch main
+make check-06
+git add -A
+git commit -m "Assignment 6"
+git tag lab-06
+git push
+git push origin lab-06
 ```

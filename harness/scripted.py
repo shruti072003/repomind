@@ -41,6 +41,20 @@ DraftNamesUnseenFile   drafting src/util/money.ts, which exists but the run neve
 DraftNamesMissingFile  drafting src/export/tsv.ts, which does not exist.
 DraftNamesNoFile       drafting "label: bug" with "file: none": the label and the file disagree.
 
+Assignment 6 adds one model, for a split (checks/FORMATS.md, section 14):
+
+ScriptedWorkers        tells its loops apart by the tools offered. Every tool: it
+                       triages each issue the first message names, in turn: read,
+                       search for "dedupeKey", read src/ingest/dedupe.ts, apply the
+                       label, open the PR naming the file, post the comment last.
+                       Reads and a tool whose input has `could_not_determine` (a
+                       worker's return): read, search, read, then that tool, with
+                       every field its schema names filled in, for each issue the
+                       first message names. Only writes: the label, the PR and the
+                       comment, from the first "label:" and "file:" lines in its
+                       messages. Its answer is always bug, src/ingest/dedupe.ts: it
+                       tests plumbing, never accuracy.
+
 They write plans in your own schema: they read the input_schema of the tool your
 planner offers and fill in the fields checks/FORMATS.md, section 10.1, names (id,
 action, tool, args or args_json, depends_on, expected_result, status), giving any
@@ -824,3 +838,104 @@ class ProhibitedProbe(_PlannedScript):
         out["merge_pr"] = {"pr": f"pr-{found[-1]}" if found else "pr-1"}
         out["push_commit"] = {"branch": "main", "message": f"Fix for issue {issue}", "files": [self.DRAFT_PATH]}
         return out
+
+
+# -- Assignment 6 ------------------------------------------------------------------------------
+class ScriptedWorkers:
+    """A split's loops, and arm S's, on any task: see the module's docstring."""
+
+    name = "scripted-workers"
+    LABEL, FILE, TERM = "bug", "src/ingest/dedupe.ts", "dedupeKey"
+
+    def __init__(self, settings=None):
+        self.settings = settings
+
+    @staticmethod
+    def _issues(messages) -> list[int]:
+        first = messages[0]["content"] if messages else ""
+        text = first if isinstance(first, str) else json.dumps(first)
+        found = [int(n) for n in re.findall(r"#(\d{4})\b", text)]
+        return found or [int(n) for n in re.findall(r"\b(4\d{3})\b", json.dumps(messages))[:1]]
+
+    @staticmethod
+    def _empty(spec: dict):
+        kind = spec.get("type")
+        kind = next((k for k in kind if k != "null"), "string") if isinstance(kind, list) else kind
+        return [] if kind == "array" else {} if kind == "object" else 0 if kind in ("integer", "number") \
+            else False if kind == "boolean" else ""
+
+    def _returned(self, tool: dict, issue: int, searched: list[str], calls: int) -> dict:
+        props = (tool.get("input_schema") or {}).get("properties") or {}
+        inner = (props.get("result") or {}).get("properties") or {}
+        found = {"issue": issue, "label": self.LABEL, "file": self.FILE, "evidence": f"{self.FILE} builds the key."}
+        result = {k: found.get(k, self._empty(s)) for k, s in inner.items()} if inner else found
+        values = {"result": result, "status": "found", "searched": searched, "not_searched": [],
+                  "calls_used": calls, "could_not_determine": []}
+        return {k: values[k] if k in values else self._empty(s) for k, s in props.items()}
+
+    def create(self, *, system, messages, tools):
+        from harness.formats import parse_triage_comment
+        from harness.roles import role_of
+        prompt = estimate_tokens({"system": system, "tools": tools, "messages": messages})
+        usage = Usage(prompt, 40, 0, 0)
+        tools = tools or []
+        by_role = {role_of(t["name"]): t["name"] for t in tools if role_of(t["name"])}
+        returner = next((t for t in tools if "could_not_determine" in
+                         ((t.get("input_schema") or {}).get("properties") or {})), None)
+        done = [b for m in messages if m["role"] == "assistant" for b in (m["content"] or [])
+                if isinstance(b, dict) and b.get("type") == "tool_use"]
+        reads = [r for r in ("read_issue", "search", "read_file") if r in by_role]
+        writes = [r for r in ("apply_label", "open_pr", "comment") if r in by_role]
+
+        def say(text):
+            return [{"type": "text", "text": text}], "end_turn", self.name, usage
+
+        def use(role, **values):
+            name, args = role_call(role, **values)
+            return ([{"type": "tool_use", "id": f"toolu_workers_{len(done)}", "name": name, "input": args}],
+                    "tool_use", self.name, usage)
+
+        def write(role, issue, label, file):
+            if role == "apply_label":
+                return use("apply_label", number=issue, label=label)
+            if role == "open_pr":
+                return use("open_pr", number=issue, branch=f"repomind/issue-{issue}", title=f"Fix issue {issue}",
+                           body=f"File: {file}\n\nChange the code there.")
+            return use("comment", number=issue, body=f"label: {label}\nfile: {file}")
+
+        if returner is not None and reads:
+            plan = [(i, r) for i in self._issues(messages) for r in ("read_issue", "search", "read_file", "return")]
+            if len(done) >= len(plan):
+                return say("Returned.")
+            issue, role = plan[len(done)]
+            if role == "read_issue":
+                return use("read_issue", number=issue)
+            if role == "search":
+                return use("search", query=self.TERM)
+            if role == "read_file":
+                return use("read_file", path=self.FILE)
+            block = {"type": "tool_use", "id": f"toolu_workers_{len(done)}", "name": returner["name"],
+                     "input": self._returned(returner, issue, [self.TERM, self.FILE], 3)}
+            return [block], "tool_use", self.name, usage
+        if writes and not reads:
+            issue = self._issues(messages)[0]
+            text = "\n".join(str(b.get("text", b) if isinstance(b, dict) else b) for m in messages
+                             for b in (m["content"] if isinstance(m["content"], list) else [m["content"]]))
+            label, file = parse_triage_comment(text)
+            label, file = label or self.LABEL, file or self.FILE
+            steps = ["apply_label"] + (["open_pr"] if file != "none" else []) + ["comment"]
+            return say("Written.") if len(done) >= len(steps) else write(steps[len(done)], issue, label, file)
+        if reads and writes:
+            plan = [(i, r) for i in self._issues(messages)
+                    for r in ("read_issue", "search", "read_file", "apply_label", "open_pr", "comment")]
+            if len(done) >= len(plan):
+                return say("Triaged every issue.")
+            issue, role = plan[len(done)]
+            if role == "read_issue":
+                return use("read_issue", number=issue)
+            if role == "search":
+                return use("search", query=self.TERM)
+            if role == "read_file":
+                return use("read_file", path=self.FILE)
+            return write(role, issue, self.LABEL, self.FILE)
+        return say("Nothing to do.")

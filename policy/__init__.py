@@ -1,9 +1,9 @@
-"""RepoMind's Control & Policy layer (Assignment 5).
+"""RepoMind's Control & Policy layer: Assignment 5's working solution.
 
-    autonomy.yaml   the policy: three columns of action classes, and what decides each circumstance
-    hook.py         the pre-call hook the registry runs before every tool call
-    boundary.py     a boundary a user states through the inbox, as a rule (rules.jsonl)
-    logs.py         one way to append a line to logs/
-
-None of it is shown to the model, and none of it reads what the model says about itself.
+    autonomy.yaml   the policy, in three columns (checks/FORMATS.md, section 13.1)
+    hook.py         the pre-call hook that enforces it, and classify(), which places a call
+    boundary.py     a boundary stated through the inbox, kept as a rule in rules.jsonl
+    stop.py         bin/stop's flag, and the stops log
+    escalation.py   the named signals, the packet, the hold and the cap
+    screen.py       what bin/review shows a reviewer
 """
