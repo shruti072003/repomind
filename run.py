@@ -1,5 +1,13 @@
 """Run a way of doing the triage task, kill it at a plan step, or resume it.
 
+Assignment 7 runs an arm over your golden set, or over the subset of it a file lists
+(checks/FORMATS.md, section 15):
+
+    python run.py --tasks eval/golden/v1/tasks --subset eval/subsets/claim.txt --way planned --runs 3
+    TOOL_EXAMPLES=off python run.py --tasks eval/golden/v1/tasks --subset eval/subsets/claim.txt --way planned --runs 3
+    python run.py --way planned --set pool                             # every issue in the pool, once
+    python run.py --tasks eval/golden/v1/tasks --way planned --backend harness.scripted:ScriptedTriage   # free
+
 Assignment 6 runs a way over a task set, each task one issue or a batch of five:
 
     python run.py --tasks fixtures/tasks6 --way agent --budget 250000 --runs 3    # arm S
@@ -48,15 +56,25 @@ it in run_start.
 
 The four switches (FLAKY_WRITES, READBACK_FAIL, KEY_MODE, VERIFY) are environment
 variables, read by harness/switches.py and recorded in every run's run_start line.
-Every run runs anew: nothing is skipped because an earlier run finished. Success is
-not decided here: eval/check_triage.py reads the tracker for each run_id.
+With --issues or --set every run runs anew. With --tasks, on your model, a run of a
+task this way has already finished at that sweep, with the same switches, is
+skipped, so the same command again redoes only what a rate limit or a crash
+stopped. Success is not decided here: your grounded check reads the tracker for
+each run_id.
+
+Every run starts from an empty memory store (REPOMIND_STORE=empty, set here unless
+you set it): no run reads what an earlier run remembered. REPOMIND_STORE=shared
+gives every run the store in state/store.db, as Assignments 4 to 6 did.
 
 `make reset` archives the tracker's database to tracker/archive/ and starts it
 empty; it leaves runs/ as it is. Never run it between a crash and its resume.
 """
 
 import argparse
+import os
 import sys
+
+os.environ.setdefault("REPOMIND_STORE", "empty")   # Assignment 7: no run reads another's memory
 
 from harness import switches
 from harness.reviewer import mode_from_env
@@ -67,10 +85,11 @@ from harness.tracker import Tracker
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--way", help="a module in ways/: direct, workflow, agent, hybrid, planned, notes")
-    p.add_argument("--set", default="dev", choices=["dev", "eval", "day", "day2", "moments"],
+    p.add_argument("--set", default="dev", choices=["dev", "eval", "day", "day2", "moments", "pool"],
                    help="which issues (default dev); day and day2 are Assignment 5's day queues")
     p.add_argument("--issues", help="comma-separated issue numbers; overrides --set")
     p.add_argument("--tasks", help="Assignment 6: a folder of task files (fixtures/tasks6) or one task file; overrides --set")
+    p.add_argument("--subset", metavar="FILE", help="Assignment 7: run only the task IDs this file lists, one a line")
     p.add_argument("--budget", help="Assignment 6: the token budget per issue, or none (only the harness's ceiling)")
     p.add_argument("--match", metavar="WAY", help="Assignment 6: give each task the mean spend of WAY's finished runs on it")
     p.add_argument("--runs", type=int, default=1, help="sweeps over the issues (default 1)")
@@ -106,6 +125,15 @@ def main(argv=None) -> int:
     issues = (load_tasks(a.tasks) if a.tasks
               else [int(x) for x in a.issues.split(",")] if a.issues
               else Tracker(flaky=False, readback_fail=False).issue_numbers(a.set))
+    if a.subset:
+        if not a.tasks:
+            p.error("--subset picks task IDs from --tasks: give both")
+        from harness.tasks import read_subset
+        wanted = read_subset(a.subset)
+        missing = sorted(set(wanted) - {t.id for t in issues})
+        if missing:
+            p.error(f"{a.subset} names tasks {a.tasks} does not have: {', '.join(missing)}")
+        issues = [t for t in issues if t.id in set(wanted)]
     budget = None
     if a.budget is not None and str(a.budget).lower() != "none":
         try:

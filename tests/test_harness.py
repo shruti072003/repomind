@@ -277,7 +277,7 @@ class TraceTests(unittest.TestCase):
 
 class Assignment2HarnessTests(unittest.TestCase):
     def test_runs_are_recorded_as_this_assignment(self):
-        self.assertEqual(LAB, "06")
+        self.assertEqual(LAB, "07")
 
     def test_strict_goes_through_as_function_strict(self):
         tool = {"name": "submit_plan", "description": "d", "strict": True,
@@ -587,10 +587,13 @@ class Assignment3HarnessTests(unittest.TestCase):
             self.assertEqual(switches.current(), switches.DEFAULTS)
         with mock.patch.dict(os.environ, {"FLAKY_WRITES": "1", "KEY_MODE": "uuid", "VERIFY": "off"}, clear=True):
             self.assertEqual(switches.current(), {"flaky_writes": True, "readback_fail": False,
-                                                  "key_mode": "uuid", "verify": "off"})
-        with mock.patch.dict(os.environ, {"KEY_MODE": "random"}, clear=True):
-            with self.assertRaises(SystemExit):
-                switches.current()
+                                                  "key_mode": "uuid", "verify": "off", "tool_examples": "on"})
+        with mock.patch.dict(os.environ, {"TOOL_EXAMPLES": "off"}, clear=True):
+            self.assertEqual(switches.current()["tool_examples"], "off")
+        for bad in ({"KEY_MODE": "random"}, {"TOOL_EXAMPLES": "none"}):
+            with mock.patch.dict(os.environ, bad, clear=True):
+                with self.assertRaises(SystemExit):
+                    switches.current()
 
     def test_the_call_record_refuses_what_a_checker_could_not_read(self):
         from harness.calls import CallRecord, read_calls

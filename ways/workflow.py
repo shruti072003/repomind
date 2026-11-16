@@ -4,7 +4,7 @@ import json
 import re
 
 from harness.formats import format_triage_comment, parse_triage_comment
-from ways.common import code_tool
+from ways.common import role_tool
 
 MAX_TERMS = 3
 
@@ -23,10 +23,19 @@ def _terms(text: str) -> list[str]:
 NO_MATCHES = "No matches."
 
 
+def _hit(result: str) -> bool:
+    """Whether a search found anything: its JSON's count, or, from a search tool that
+    answers in text, anything but NO_MATCHES."""
+    try:
+        return int(json.loads(result).get("count") or 0) > 0
+    except (ValueError, AttributeError):
+        return result.strip() != NO_MATCHES
+
+
 def gather(ctx) -> tuple[str, list[str], bool]:
     """Read the issue and run the searches. Returns the issue, the results, and
     whether any search found anything (Part D's hybrid hands off when none did)."""
-    issue = code_tool(ctx, 0, "read_issue", {"number": ctx.issue_number})
+    issue = role_tool(ctx, 0, "read_issue", number=ctx.issue_number)
 
     extract = ctx.client.create(system=ctx.prompt("extract_terms.md"),
                                 messages=[{"role": "user", "content": issue}])
@@ -34,8 +43,8 @@ def gather(ctx) -> tuple[str, list[str], bool]:
 
     found, any_hits = [], False
     for i, term in enumerate(_terms(extract.text), start=1):
-        hits = code_tool(ctx, 1, "search_repo", {"query": term, "max_results": 10})
-        any_hits = any_hits or hits.strip() != NO_MATCHES
+        hits = role_tool(ctx, 1, "search", query=term)
+        any_hits = any_hits or _hit(hits)
         found.append(f"## search {i}: {term}\n{hits}")
     return issue, found, any_hits
 
@@ -51,8 +60,7 @@ def choose(ctx, issue: str, found: list[str]) -> tuple[str | None, str | None]:
 
 
 def post(ctx, label: str | None, file: str | None) -> None:
-    code_tool(ctx, 2, "post_comment",
-              {"number": ctx.issue_number, "body": format_triage_comment(label or "bug", file)})
+    role_tool(ctx, 2, "comment", number=ctx.issue_number, body=format_triage_comment(label or "bug", file))
 
 
 def run(ctx) -> None:

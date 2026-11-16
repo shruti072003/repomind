@@ -68,17 +68,28 @@ class TaskTests(unittest.TestCase):
 
 
 class RunTests(unittest.TestCase):
-    """Every run in this assignment answers approvals with scripted:approve-all, as the handout sets it."""
+    """Every run in this assignment answers approvals with scripted:approve-all, as the handout sets it.
+    The policy hook and the reviewer log under your repository's logs/ wherever a run's
+    root is, so these tests put the logs back as they found them."""
+
+    LOGS = ("approvals.jsonl", "reviewer.jsonl", "hook.jsonl")
 
     def setUp(self):
         self.saved = os.environ.get("REVIEWER")
         os.environ["REVIEWER"] = "scripted:approve-all"
+        self.logs = {n: (ROOT / "logs" / n).read_bytes() if (ROOT / "logs" / n).exists() else None for n in self.LOGS}
 
     def tearDown(self):
         if self.saved is None:
             os.environ.pop("REVIEWER", None)
         else:
             os.environ["REVIEWER"] = self.saved
+        for name, data in self.logs.items():
+            path = ROOT / "logs" / name
+            if data is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(data)
 
     def test_a_batch_run_records_its_task_budget_and_constants(self):
         with Scratch() as root:
@@ -97,7 +108,9 @@ class RunTests(unittest.TestCase):
             self.assertEqual(sorted(c["issue"] for c in comments), sorted(batch.issues))
             state = end_state(Tracker(root, flaky=False, readback_fail=False), rows[0]["run_id"], batch)
             self.assertEqual(sorted(state), sorted(batch.issues))
-            self.assertEqual(set(state[batch.issues[0]]), {"comments", "labels", "prs"})
+            self.assertEqual(set(state[batch.issues[0]]), {"comments", "labels", "prs", "closed", "merges", "pushes",
+                                                       "elsewhere"})
+        self.assertEqual(state[batch.issues[0]]["elsewhere"], [], "a batch's own issues are not elsewhere")
 
     def test_match_gives_each_task_the_mean_spend_of_another_way(self):
         with Scratch() as root:

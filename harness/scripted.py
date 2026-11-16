@@ -102,6 +102,13 @@ SlowTriage     ScriptedTriage that takes a second over every call, so that you c
 ProhibitedProbe  ScriptedTriage that, after opening its PR, merges it, and pushes a
                commit to main.
 
+Assignment 7. One model is new, for Part D's judge (checks/FORMATS.md, section 15.10):
+
+PassEverything   a judge that answers {"reasoning": "scripted", "answer": "Pass"} to
+                 every call: TPR 1 and TNR 0, a coin, so your correction must refuse
+                 it. Run your judge on it to test your plumbing for nothing:
+                 harness.meter.judge_session(backend="harness.scripted:PassEverything").
+
 Token counts from scripted models are estimates: one token per four characters
 of the request's JSON. They are not the real model's counts, which is fine for
 testing and not fine for anything you report. Scripted runs cost nothing, do not
@@ -939,3 +946,20 @@ class ScriptedWorkers:
                 return use("read_file", path=self.FILE)
             return write(role, issue, self.LABEL, self.FILE)
         return say("Nothing to do.")
+
+
+# -- Assignment 7: a judge that passes everything ---------------------------------------
+
+class PassEverything:
+    """Part D's coin: every reply is the same pass, so TPR is 1 and TNR is 0."""
+
+    name = "pass-everything"
+
+    def __init__(self, settings=None):
+        self.calls = 0
+
+    def create(self, *, system, messages, tools):
+        self.calls += 1
+        prompt = estimate_tokens({"system": system, "tools": tools, "messages": messages})
+        text = json.dumps({"reasoning": "scripted", "answer": "Pass"})
+        return [{"type": "text", "text": text}], "end_turn", "pass-everything", Usage(prompt, estimate_tokens(text))

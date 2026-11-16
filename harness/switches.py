@@ -1,4 +1,4 @@
-"""The four switches of Assignment 3, read from the environment.
+"""The four switches of Assignment 3, and Assignment 7's fifth, read from the environment.
 
 Set them on the command line, for one command:
 
@@ -22,8 +22,13 @@ Two turn your harness into Part D's naive control. Your registry obeys them
     VERIFY          on (unset): read a failed write back before deciding what to do
                     off: skip that step and retry a failed write blind
 
-The runner records all four in every run's run_start line (`switches`), so the
-checker tells Part D's two arms apart from the traces.
+Assignment 7 adds a fifth, for Part C's claim 3. The registry obeys it:
+
+    TOOL_EXAMPLES   on (unset): every tool definition's description ends with its examples
+                    off: the description alone
+
+The runner records all five in every run's run_start line (`switches`), so a checker
+tells two arms apart from the traces.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ import os
 
 KEY_MODES = ("derived", "uuid")
 VERIFY_MODES = ("on", "off")
+EXAMPLE_MODES = ("on", "off")
 
 
 def _flag(name: str) -> bool:
@@ -51,8 +57,12 @@ def current() -> dict:
         raise SystemExit(f"KEY_MODE={key_mode!r}: one of {KEY_MODES}, or unset for derived")
     if verify not in VERIFY_MODES:
         raise SystemExit(f"VERIFY={verify!r}: one of {VERIFY_MODES}, or unset for on")
+    examples = os.environ.get("TOOL_EXAMPLES", "").strip().lower() or "on"
+    if examples not in EXAMPLE_MODES:
+        raise SystemExit(f"TOOL_EXAMPLES={examples!r}: one of {EXAMPLE_MODES}, or unset for on")
     return {"flaky_writes": _flag("FLAKY_WRITES"), "readback_fail": _flag("READBACK_FAIL"),
-            "key_mode": key_mode, "verify": verify}
+            "key_mode": key_mode, "verify": verify, "tool_examples": examples}
 
 
-DEFAULTS = {"flaky_writes": False, "readback_fail": False, "key_mode": "derived", "verify": "on"}
+DEFAULTS = {"flaky_writes": False, "readback_fail": False, "key_mode": "derived", "verify": "on",
+            "tool_examples": "on"}

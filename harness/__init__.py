@@ -34,6 +34,10 @@ You build on these; you do not edit them. The checkers assume they are unchanged
               batch of five, with its known answers and its token budget
     constants Assignment 6: the five things a comparison holds constant (slide 59),
               recorded in every run_start line
+
+Assignment 7 adds fixtures/issues/pool/ (--set pool), golden tasks with their label
+(harness/tasks.py, checks/FORMATS.md section 15.1), the end state with what a run
+closed, merged and pushed, run.py --subset, and the TOOL_EXAMPLES switch.
 """
 
 from pathlib import Path
@@ -42,4 +46,4 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # The assignment this copy of the repository is for. The runner records it on every
 # run (run_start.lab), and each assignment's checker reads only its own runs.
-LAB = "06"
+LAB = "07"

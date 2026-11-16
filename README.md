@@ -15,17 +15,18 @@ when you close it.
 
 You have two things: this repository, and the assignment handout from your
 instructor. The handout says what to build and how it is graded; this file says
-how the repository works. For Assignment 6, read the handout's "Getting started"
+how the repository works. For Assignment 7, read the handout's "Getting started"
 first.
 
-This repository holds Assignment 5's working solution in place of your own code:
-the planned way, the autonomy policy in the registry's hook, the reviewer, the stop
-and rollback, and the disclosure line. Assignment 6 asks whether RepoMind should be
-several agents, so the single agent you compare against is the agent way, one loop
-holding every tool (`ways/agent.py`), updated to Assignment 5's daily task and to a
-batch of five issues in one run. There is no sub-agent code here: you build the
-split yourself, on the `lab-06-split` branch. A fresh copy runs, and `make
-check-06` awards it nothing. That is expected.
+This repository holds Assignment 6's working state in place of your own code:
+Assignment 5's working solution, the planned way with its autonomy policy, the
+reviewer, the stop and rollback, and the disclosure line; and the agent way,
+Assignment 6's single agent. Assignment 6 merged nothing, so RepoMind is still one
+agent, and **RepoMind as it is, is the planned way** (`ways/planned.py`). Assignment
+7 gives it an evaluation: a golden set from its own history, a harness that reports
+runs, spread and both pass metrics, five trajectory metrics, and a judge you
+validate against labels you write by hand. The stubs are in `eval/`. A fresh copy runs, and
+`make check-07` awards it nothing. That is expected.
 
 ### What you need
 
@@ -62,110 +63,106 @@ export REVIEWER=scripted:approve-all   # every run in this assignment
 
 `make test` and `make ping` must both pass before you write any code.
 
-### Where to start: Assignment 6
+### Where to start: Assignment 7
 
 | Order | What you write | How you test it | Costs |
 |---|---|---|---|
-| Part A, on `main` | `reports/PREDICTIONS_06.md`, committed and pushed on its own, and section A of the report | Nothing to run | Nothing |
-| Part B, on `lab-06-split` | `ways/split.py`, your roles, `split/contract.schema.json`, `split/guards.py` | `python checks/check_06.py --here` replays the recorded runs into your guards, free; `ScriptedWorkers`, free; a few runs on the development issues | A few runs |
-| Part C, on `lab-06-split` | `eval/results_06.py`, `ways/splus.py`; then the three arms | `ScriptedWorkers` first, free | 72 runs |
-| Part D, on `main` | `decisions/0006-topology.md`, `CHANGES.md` | Nothing to run | Nothing |
+| Part A | `eval/golden/v1/` (the manifest and one task file per task) and `eval/grounded.py` | Your check on the recorded runs' end states, `fixtures/traces7/*.state.json`; `run.py --tasks eval/golden/v1/tasks --backend harness.scripted:ScriptedTriage` loads every task, free | Nothing |
+| Part B | `eval/results_07.py`, `eval/stats.py`, `eval/metrics.py`, `tests/test_eval.py` | `make test`; scripted runs through `python -m eval.results_07 ... --scripted`, which writes `results/scripted_<arm>.jsonl`, free | Nothing |
+| Part C | `eval/subsets/claim.txt`, then `eval/thresholds/claim.yaml`, and any `ways/arm_<name>.py` | Three sweeps of each arm, then two more | Five sweeps of 8 to 10 tasks, two arms |
+| Part D, tasks 1 to 3 | `eval/judge/criterion.md`, your labels in `eval/labels/labels.csv`, the split | Nothing to run | Nothing |
+| Part D, tasks 4 to 8 | `eval/judge.py`, `prompts/judge.md` | `harness.scripted:PassEverything`, a coin judge, free | The judge's calls |
 
-`make check-06` works at any point and shows what is still missing; it is the same
-checker staff run. On `lab-06-split`, run `python checks/check_06.py --here` to
-check the guards in your working tree before you tag.
+`make check-07` works at any point and shows what is still missing; it is the same
+checker staff run.
 
 ## What is here, and what is yours
 
 | Path | What it is | Yours to edit? |
 |---|---|---|
-| `ways/agent.py`, `prompts/agent.md`, `agent/loop.py`, `agent/bounds.yaml` | **Arm S**, the single agent: Assignment 1's loop holding every tool, on one issue or a batch, the disclosure line added in code (`with_disclosure`). Its token budget is the run's (`ctx.budget`); its steps and wall-clock scale with the number of issues | **No**, on either branch: it is the arm you compare against |
-| `ways/planned.py`, `agent/`, `state/`, `policy/`, `bin/`, `tools/` | Assignment 5's working solution. Every call any agent makes goes through the registry and `policy/hook.py` | Not on `main` |
-| `fixtures/tasks6/` | The eight tasks: six single issues and two batches of five, each with its known answers | **Never** |
-| `fixtures/traces6/`, `fixtures/planted6/` | The recorded deadlock, a set of waits with no cycle, the recorded lost update, and a batch's two end states, wrong and right: what the guard replays feed your guards | **Never** |
-| `eval/check_task.py` | The grounded check of one run on one task, from the tracker | No: call it |
-| `run.py`, `harness/` | New for Assignment 6: tasks and batches (`harness/tasks.py`), the token budget per issue and `--match` (`harness/runner.py`), the five constants in every `run_start` line (`harness/constants.py`), and a client and a trace per agent (`ctx.agent`) | No |
-| `checks/` | `check_06.py`, the Assignment 6 checker, and `FORMATS.md`, which defines every format it reads (section 14 is new) | No |
-| `tests/` | The harness's own tests | No |
+| `ways/planned.py`, `agent/`, `state/`, `policy/`, `bin/`, `tools/`, `prompts/` | **RepoMind as it is**: Assignment 5's working solution, the planned way. Every call goes through the registry and `policy/hook.py` | Only to add Part C's arm, as `ways/arm_<name>.py`, and `prompts/judge.md` |
+| `ways/agent.py`, `ways/direct.py` and the earlier ways | The agent way (Assignment 6's single agent) and Assignment 1's direct call, two of Part C's arms | No |
+| `fixtures/traces7/` | 60 recorded runs from RepoMind's history on the pool's issues: each trace, whose `tool_call` lines carry the whole result, and its end state; and slide 27's trace with its task | **Never** |
+| `fixtures/issues/pool/`, `fixtures/closed_issues.yaml` | Every issue behind the recorded runs, runnable as a golden task, and what the maintainers did with each issue they closed | **Never** |
+| `fixtures/judge/outputs/` | The 60 comments to label for Part D, each with its issue, what RepoMind's tools returned, the model that wrote it, and two other versions of the comment | **Never** |
+| `eval/grounded.py`, `eval/stats.py`, `eval/metrics.py`, `eval/results_07.py`, `eval/judge.py` | Assignment 7's stubs: the interfaces the checker calls, and what each must do | **Yes** |
+| `eval/check_task.py` and the rest of `eval/` | Earlier assignments' checks and reports | No |
+| `run.py`, `harness/` | New for Assignment 7: `--subset`, golden tasks (`harness/tasks.py`), the end state with what a run closed, merged and pushed, `TOOL_EXAMPLES`, and judge sessions (`harness/meter.py`) | No |
+| `checks/` | `check_07.py`, the Assignment 7 checker, and `FORMATS.md`, which defines every format it reads (section 15 is new) | No |
+| `tests/` | The harness's own tests | Add `tests/test_eval.py`; change nothing else |
 | `settings.yaml`, `pricing.yaml` | Your model, the ceilings, the dated price sheet | Once, in setup: your model and its price line; never the ceilings |
-| `reports/`, `decisions/`, `CHANGES.md` | Your write-ups, on `main`; `reports/` starts with the templates for `LAB_06.md` and `LAB_06.json` | **Yes** |
-| `ways/split.py`, `ways/splus.py`, `split/`, `eval/results_06.py`, your prompts | Yours to create, on `lab-06-split` only | **Yes**, on `lab-06-split` |
-| `runs/`, `tracker/`, `results/`, `logs/` | Made as you run: traces, call records, the ledger, the tracker's database, the reviewer's and the hook's logs; `results/runs_06.jsonl` from your script | Written by the harness and your code; **commit them** on `main` |
+| `reports/`, `CHANGES.md`, `ARCHITECTURE.md` | Your write-ups; `reports/` starts with the templates for `LAB_07.md` and `LAB_07.json` | **Yes** |
+| `runs/`, `tracker/`, `results/`, `logs/` | Made as you run: traces, call records, the ledger, the tracker's database, the logs, judge sessions in `runs/judge/`, and your `results/A.jsonl` and `results/B.jsonl` | Written by the harness and your code; **commit them** |
 
 ## Running
 
 ```bash
-python run.py --tasks fixtures/tasks6 --way agent --budget 250000 --runs 3    # arm S
-python run.py --tasks fixtures/tasks6 --way split --budget 250000 --runs 3    # arm M, on lab-06-split
-python run.py --tasks fixtures/tasks6 --way splus --match split --runs 3      # arm S-plus, on lab-06-split
-python run.py --way split --set dev --budget 250000                           # try the split on the development issues
-python run.py --tasks fixtures/tasks6/batch-a.yaml --way split --budget 250000 \
-    --backend harness.scripted:ScriptedWorkers                                # one task, free
-make check-06                                                                 # the Assignment 6 checker
+python run.py --tasks eval/golden/v1/tasks --subset eval/subsets/claim.txt --way planned --runs 3       # an arm, three sweeps
+python run.py --tasks eval/golden/v1/tasks --subset eval/subsets/claim.txt --way planned --runs 2 \
+    --start-sweep 4                                                                                     # sweeps 4 and 5
+TOOL_EXAMPLES=off python run.py --tasks eval/golden/v1/tasks --subset eval/subsets/claim.txt \
+    --way planned --runs 3                                                                              # claim 3's arm B
+python run.py --tasks eval/golden/v1/tasks --way planned --backend harness.scripted:ScriptedTriage     # every task, free
+python -m eval.results_07 --arm A --way planned --claim plan                                           # results/A.jsonl
+make check-07                                                                                          # the Assignment 7 checker
 ```
 
-`--budget B` is the token budget per issue: a batch gets 5*B. Your way reads it as
-`ctx.budget`, and it is also the run's hard ceiling (`ctx.ceiling`), shared by every
-agent: past it, the next model call raises and the run ends `token_budget`.
-`--match split` gives each task the mean spend of your finished split runs on it,
-on the same backend, as its budget, under the ceiling those runs had.
-
-On your model, a run of a task in `fixtures/tasks6/` that a way has already
-finished at that sweep is skipped, so the same command again redoes only the runs a
+`--tasks` takes your golden set's folder, and `--subset` the file of task IDs Part C
+runs. On your model, a run of a task that a way has already finished at that sweep,
+with the same switches, is skipped, so the same command again redoes only the runs a
 rate limit or the daily quota stopped. To measure a way again after a change,
-`python run.py --tasks fixtures/tasks6 --way <way> --discard` first. Scripted runs
-and `--set` or `--issues` runs always run anew.
+`python run.py --tasks eval/golden/v1/tasks --way <way> --discard` first. Scripted
+runs always run anew, cost nothing, and score nothing.
 
-**ScriptedWorkers** is a scripted model for testing a split without spending a
-token. It tells its loops apart by the tools they are offered: offered every tool,
-it triages each issue the first message names, in turn; offered reads and a tool
-whose input has `could_not_determine` (your worker's return), it reads the issue,
-searches, reads `src/ingest/dedupe.ts` and calls the return tool with every field
-your schema names; offered only writes, it applies the label, opens the PR and
-posts the comment from the first `label:` and `file:` lines in its messages. Its
-answers are always `bug` and `src/ingest/dedupe.ts`, so its runs test your
-plumbing, never your accuracy, and the checker leaves them out.
+**Memory.** Every run starts from an empty memory store: `run.py` sets
+`REPOMIND_STORE=empty` unless you set it, so no run reads what an earlier one
+remembered. `REPOMIND_STORE=shared` gives every run `state/store.db`, as Assignments
+4 to 6 did.
+
+**Switches** (`harness/switches.py`) are read from the environment and recorded in
+every `run_start` line: Assignment 3's four, and `TOOL_EXAMPLES=off`, which sends
+every tool definition without the examples at the end of its description. A
+resumed run keeps the switches it started with.
+
+**Killed and resumed runs**, for claim 4: `--die-after-step N` kills a run just
+after its plan's step N returns, and `python run.py --resume <run_id>` runs it again
+under the same `run_id`, as in Assignment 4. A resumed run is one run in your
+results, its calls every `tool_call` line before and after its `resume` line.
+
+**The judge** runs in a session of its own, outside any run, so its calls are
+metered and priced like every run's and count against `lab_token_ceiling`:
+`harness.meter.judge_session` (below). `harness.scripted:PassEverything` is a judge
+that passes everything: a coin, for testing your plumbing and your coin guard for
+nothing.
 
 ## How your code calls the harness
 
 ```python
-# In your way: the task, its budget, and one agent per role (checks/FORMATS.md, section 14)
-def run(ctx):
-    ctx.task.id, ctx.task.kind, ctx.issues          # "batch-a", "batch", [4410, 4412, 4414, 4420, 4423]
-    ctx.budget, ctx.ceiling                          # the run's token budget, and its hard ceiling
-    lead = ctx.agent("coordinator")                  # parent None
-    worker = ctx.agent("investigator-4410", parent="coordinator")
-    run_loop(worker.client, worker_tools, prompt, brief, bounds, worker.trace)   # Assignment 1's loop, one agent
-    worker.client.total_tokens                       # this agent's tokens; ctx.client.total_tokens is the run's
-    lead.trace.event("wait", waiter="coordinator", on=worker.id, what="a finding", turn=0)
-    lead.trace.event("worker_return", worker=worker.id, contract=returned, valid=not errors, errors=errors)
-    lead.call_tool(step, name, args)                 # a call your own code makes, on the coordinator's lines
+# A golden task, its end state, and your grounded check (checks/FORMATS.md, sections 15.1 to 15.3)
+from harness.tasks import load_task, load_tasks, end_state, load_state, read_subset, secret_values
+task = load_task("eval/golden/v1/tasks/g07.yaml")
+task.stratum, task.decision, task.expect, task.reference, task.source, task.runs
+state = end_state(Tracker(flaky=False, readback_fail=False), run_id, task)   # a live run's
+state = load_state("fixtures/traces7/<run_id>.state.json")                   # a recorded run's
+from eval.grounded import check
+check(task, state)["passed"], check(task, state)["facts"]
 
-# A role's tool surface: anything with .schemas and .call(name, input), which run_loop accepts
-ctx.tools.schemas                                    # every tool's definition; give a role only its own
-ctx.tools.call(name, args)                           # the registry: the hook, the keys, the call record
+# A run's trace and its call record
+from harness.trace import read_trace
+lines = read_trace(Path("runs") / f"{run_id}.jsonl")          # one dict per line
+from eval.results_07 import finished_runs, call_record
 
-# The disclosure line, in code, before the registry (Assignment 5's)
-from ways.agent import disclosure_line, with_disclosure
-body = with_disclosure(body, disclosure_line())
+# A comment's two lines
+from harness.formats import parse_triage_comment, format_triage_comment
+label, file = parse_triage_comment(body)
 
-# The end state, and the grounded check (sections 14.6 and 14.7)
-from harness.tasks import end_state, load_tasks
-state = end_state(ctx.tracker, ctx.run_id, ctx.task)   # {issue: {"comments", "labels", "prs"}}
-from eval.check_task import check_task
-check_task(run_id, task)["passed"]                   # from the tracker, never from an agent's words
-
-# Validating a return against your schema
-from harness.schema import errors
-errors(returned, schema)                             # [] when it fits
+# The judge: a metered session, outside any run (section 15.10)
+from harness.meter import judge_session
+with judge_session("test-1") as session:           # backend="harness.scripted:PassEverything" for free
+    response = session.client.create(system=prompt, messages=[{"role": "user", "content": text}])
+    session.trace.model_call(0, response, purpose="judge")
+    response.text, session.id, session.model
 ```
-
-An agent's `trace.end(reason, detail)` writes an `agent_end` line and never ends
-the run; a worker can run `run_loop` unchanged. An agent's trace ends once, and
-`run_loop` ends it at every exit, so give each loop an agent of its own (S-plus's
-attempts, say, `attempt-2-4410`). In a split run, write every model and tool line
-through an agent's trace: `ctx.trace` and `ctx.call_tool` write lines that name no
-agent.
 
 ## The rules the harness enforces
 
@@ -189,21 +186,15 @@ staff's GitHub account as a collaborator (**Settings**, then **Collaborators**)
 and post its URL on the assignment in Canvas: that is how staff find and read
 your work.
 
-Tag the last commit of `lab-06-split` and push the branch and the tag; then, on
-`main`, run `make check-06`, commit everything, including `runs/`, `tracker/` and
+Run `make check-07`, commit everything, including `runs/`, `tracker/` and
 `results/`, tag the commit and push both. A tag you have not pushed has not been
 submitted.
 
 ```bash
-git switch lab-06-split
-git push
-git tag lab-06-split-final
-git push origin lab-06-split-final
-git switch main
-make check-06
+make check-07
 git add -A
-git commit -m "Assignment 6"
-git tag lab-06
+git commit -m "Assignment 7"
+git tag lab-07
 git push
-git push origin lab-06
+git push origin lab-07
 ```

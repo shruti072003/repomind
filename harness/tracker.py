@@ -3,7 +3,8 @@ closed issues, pushes and merges.
 
 Issues are Markdown files in fixtures/issues/ (evaluation), fixtures/issues/dev/
 (development), and from Assignment 5 fixtures/issues/day/ and day2/ (the two day
-queues) and fixtures/issues/moments/ (the three moments), each with a small
+queues) and fixtures/issues/moments/ (the three moments), and from Assignment 7
+fixtures/issues/pool/ (the golden set's issues), each with a small
 front-matter header. An issue can carry its discussion: the comments people wrote
 on it, under a "## Discussion" heading, one "### author · date" entry each
 (checks/FORMATS.md, section 12.7). issue() returns them as `discussion`.
@@ -93,7 +94,7 @@ PROTECTED = ("main",)
 STANDING_BRANCHES = ("main", "develop")
 
 # Issue folders, and the sets run.py --set names.
-ISSUE_SETS = {"eval": "", "dev": "dev", "day": "day", "day2": "day2", "moments": "moments"}
+ISSUE_SETS = {"eval": "", "dev": "dev", "day": "day", "day2": "day2", "moments": "moments", "pool": "pool"}
 # Front-matter fields that are metadata: the hook may read them, read_issue never returns them.
 METADATA = ("opened_by_agent", "human_comment_minutes_ago")
 

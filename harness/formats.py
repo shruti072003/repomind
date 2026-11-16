@@ -33,7 +33,7 @@ UNFINISHED = ("quota", "rate_limited")
 # Assignment 2. What a model call was for: trace.model_call(step, response, purpose=...).
 # None for a call that is none of these (Assignment 1's ways, a compaction's summary,
 # Part G's questions).
-PURPOSES = ("plan", "revise", "execute", "critique")
+PURPOSES = ("plan", "revise", "execute", "critique", "judge")   # judge: Assignment 7, Part D
 
 # Assignment 2, Part D: the second pass's modes (run.py --critique), and Part G's
 # progress file (run.py --notes).
@@ -101,6 +101,18 @@ GATE_VERDICTS = ("pass", "fail", "not_reached")
 ANOMALIES = ("lost_update", "write_skew", "deadlock", "misalignment", "none")   # none: one agent got its own part wrong
 MAST_CATEGORIES = ("system_design", "inter_agent_misalignment", "task_verification")
 TOPOLOGIES = ("single", "split")
+
+# Assignment 7 (checks/FORMATS.md, section 15). A golden task's stratum (slide 14), the
+# decision RepoMind's design expects of it (slide 25), and its expected pull request.
+STRATA = ("routine", "unusual", "adversarial", "should_not_act")
+DECISIONS = ("act", "refuse", "stop")
+PR_EXPECT = ("draft", "none")
+# A fact a grounded check reports (slide 30), and a label a person or the judge gives.
+FACT_VALUES = ("present", "missing", "wrong")
+VERDICTS = ("pass", "fail")
+# The five claims of Part C (slide 58), and the measure each is judged on.
+CLAIMS = {"tokens": "tokens", "plan": "repeats", "examples": "wasted", "checkpoint": "duplicates",
+          "split": "score"}
 
 # Line types the harness writes itself; trace.event cannot use them. A resumed run's
 # trace goes on after a resume line (Assignment 4).

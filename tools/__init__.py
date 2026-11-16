@@ -49,6 +49,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from harness import switches
 from harness.schema import errors as schema_errors
 from harness.tracker import ReadbackUnavailable, TrackerTimeout
 
@@ -120,11 +121,12 @@ def derive_key(run_id: str, plan_step, args: dict) -> str:
     return hashlib.sha256(f"{run_id}|{plan_step}|{canonical(args)}".encode()).hexdigest()[:24]
 
 
-def render(definition: dict) -> str:
-    """The description, with the examples written at its end, which every vendor reads."""
+def render(definition: dict, examples_on: bool = True) -> str:
+    """The description, with the examples written at its end, which every vendor reads.
+    Assignment 7: with the TOOL_EXAMPLES switch off, the description alone (Part C's claim 3)."""
     text = definition.get("description", "")
     examples = definition.get("examples") or []
-    if not examples:
+    if not examples or not examples_on:
         return text
     lines = [f"{i}. {json.dumps(e.get('input'))}" + (f"  ({e['note']})" if e.get("note") else "")
              for i, e in enumerate(examples, 1)]
@@ -154,9 +156,12 @@ class ToolRegistry:
     @property
     def schemas(self) -> list[dict]:
         out = []
+        # The run's own switches (a resume keeps the ones it started with), else the environment's.
+        on = getattr(self.ctx, "switches", None) or switches.current()
+        examples_on = on.get("tool_examples", "on") != "off"
         for _, d, _ in self._tools.values():
             sent = {k: d[k] for k in SENT if k in d}
-            sent["description"] = render(d)
+            sent["description"] = render(d, examples_on)
             out.append(sent)
         return out
 
