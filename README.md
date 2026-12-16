@@ -1,200 +1,109 @@
 # RepoMind
 
-The course's running system, built one layer at a time. RepoMind triages issues
-for **Ledgerline**, a small reporting and export service: it reads an issue,
-searches Ledgerline's private codebase, applies a label, opens a draft pull request
-for the file it names, and posts a triage comment where the issue's author can read
-it.
+RepoMind is an LLM agent that does triage on issues for a private codebase. For each issue, it reads the issue and searches the code. Then it applies a label, opens a draft pull request for the file it identifies, and posts a triage comment.
 
-That combination is deliberate. RepoMind reads text anyone can write, reaches
-code nobody outside the team should see, and writes somewhere public. Lecture 1
-calls it the lethal trifecta. You build it this way on purpose, and Lecture 8 is
-when you close it.
+This combination is dangerous on purpose. RepoMind reads text that anyone can write, sees code that must stay private, and writes to a public place. The project shows how to make an agent safe with these three properties. Each control is in code, not in a prompt.
 
-## Start here
+Built with Python, the OpenAI API (`gpt-4.1-mini`), SQLite, JSON Schema and pytest.
 
-You have two things: this repository, and the assignment handout from your
-instructor. The handout says what to build and how it is graded; this file says
-how the repository works. For Assignment 7, read the handout's "Getting started"
-first.
+## How a run works
 
-This repository holds Assignment 6's working state in place of your own code:
-Assignment 5's working solution, the planned way with its autonomy policy, the
-reviewer, the stop and rollback, and the disclosure line; and the agent way,
-Assignment 6's single agent. Assignment 6 merged nothing, so RepoMind is still one
-agent, and **RepoMind as it is, is the planned way** (`ways/planned.py`). Assignment
-7 gives it an evaluation: a golden set from its own history, a harness that reports
-runs, spread and both pass metrics, five trajectory metrics, and a judge you
-validate against labels you write by hand. The stubs are in `eval/`. A fresh copy runs, and
-`make check-07` awards it nothing. That is expected.
+1. The model returns a triage plan as JSON. Each step has a tool, its dependencies and an expected result.
+2. Code checks the plan against a JSON Schema and checks the step order. Then it runs four checks: each tool exists, each step depends only on earlier steps, each step has an observable result, and the step count is in bounds.
+3. If the plan fails, the model gets the failures and plans again, two times at most. After that, the run escalates to a human. A rejected plan never runs.
+4. The executor runs only the plan's steps. It refuses an off-plan tool call and records it.
+5. Before each model call, the loop checks a step cap, a token cap and a wall-clock cap.
+6. Each tool call goes through one registry. A policy hook outside the model allows the call, refuses it, or asks a human.
+7. Each write gets an idempotency key and a SQLite checkpoint before it runs.
+8. Each model call and tool call goes into a JSONL trace.
 
-### What you need
-
-- Python 3.10 or later, `git` and `make`. Python's built-in `sqlite3` is all the
-  database this assignment needs.
-- The model and API key you used before, or any model with tool calling. Never
-  commit the key and never share it.
-
-### Set up, and use your model
-
-```bash
-make setup                     # creates .venv and installs the three dependencies
-source .venv/bin/activate      # in every new terminal
-make test                      # the harness's own tests; they spend no tokens
+```
+issue ─► planner (LLM) ─► schema + 4 checks ─► executor (plan steps only)
+              ▲                  │                    │
+              └── failures ──────┘                    ▼
+                                         tool registry ─► policy hook ─► tracker
+                                              │                │
+                                     key + checkpoint     human reviewer
+                                              ▼
+                                   SQLite state, JSONL traces
 ```
 
-From your earlier repository, copy the `provider`, `model`, `base_url` and
-`api_key_env` lines of `settings.yaml` into this one, and your model's line in
-`pricing.yaml`, if this sheet does not have it. Change nothing else in
-`settings.yaml`. Two backends cover almost every vendor:
+## Main design decisions
 
-| Your model | In `settings.yaml` |
+**The harness makes the idempotency key.** The key is a SHA-256 hash of the run ID, the plan step and the arguments. The model never writes it, so a retry always has the same key. Before each attempt, the registry looks for that key in the tracker. After a timeout, it reads back by key. If it cannot read back, it stops and does not guess. See `tools/__init__.py`.
+
+**The policy is outside the model.** `policy/autonomy.yaml` puts each action in one of three columns:
+
+| Column | Actions |
 |---|---|
-| Claude, through Anthropic's API | `provider: anthropic`, `model`; the key in `ANTHROPIC_API_KEY` |
-| Anything with an OpenAI-compatible API: OpenAI, Google Gemini, Mistral, DeepSeek, Groq, OpenRouter, a local Ollama or vLLM server, and many more | `provider: openai-compatible`, `model`, `base_url` (none for OpenAI itself), and `api_key_env`, the variable that holds your key (default `OPENAI_API_KEY`) |
+| Independent | read, search, run tests, apply a label, close an issue, comment on a quiet thread |
+| Requires approval | open a pull request, comment while a person is active on the thread, push to a branch that is not protected |
+| Prohibited | merge a pull request, push to `main` |
 
-Then check it:
+The hook in `policy/hook.py` reads this file before each call. The model never sees it, so a prompt injection cannot argue with it. No approval can make a prohibited action run. If the reviewer does not answer, the hook refuses the call and holds the run. If the hook itself fails, the registry refuses the call.
 
-```bash
-export OPENAI_API_KEY=...      # or the variable your api_key_env names
-make ping                      # your key, your model, tool calling, its price line, and your tool definitions
-export REVIEWER=scripted:approve-all   # every run in this assignment
-```
+**A person can stop or undo a run.** `bin/stop` stops a run before its next call. `bin/rollback` undoes its writes with compensating actions. A user can also send `BOUNDARY: deny path=<glob>` during a run. The harness keeps that limit as a rule file, so context compaction cannot delete it.
 
-`make test` and `make ping` must both pass before you write any code.
+**The grader reads the world, not the agent.** The grounded check reads each run's end state in the tracker, fact by fact. It never trusts what the agent says it did. See `eval/grounded.py`.
 
-### Where to start: Assignment 7
+## Results
 
-| Order | What you write | How you test it | Costs |
-|---|---|---|---|
-| Part A | `eval/golden/v1/` (the manifest and one task file per task) and `eval/grounded.py` | Your check on the recorded runs' end states, `fixtures/traces7/*.state.json`; `run.py --tasks eval/golden/v1/tasks --backend harness.scripted:ScriptedTriage` loads every task, free | Nothing |
-| Part B | `eval/results_07.py`, `eval/stats.py`, `eval/metrics.py`, `tests/test_eval.py` | `make test`; scripted runs through `python -m eval.results_07 ... --scripted`, which writes `results/scripted_<arm>.jsonl`, free | Nothing |
-| Part C | `eval/subsets/claim.txt`, then `eval/thresholds/claim.yaml`, and any `ways/arm_<name>.py` | Three sweeps of each arm, then two more | Five sweeps of 8 to 10 tasks, two arms |
-| Part D, tasks 1 to 3 | `eval/judge/criterion.md`, your labels in `eval/labels/labels.csv`, the split | Nothing to run | Nothing |
-| Part D, tasks 4 to 8 | `eval/judge.py`, `prompts/judge.md` | `harness.scripted:PassEverything`, a coin judge, free | The judge's calls |
-
-`make check-07` works at any point and shows what is still missing; it is the same
-checker staff run.
-
-## What is here, and what is yours
-
-| Path | What it is | Yours to edit? |
+| Experiment | Result | Source |
 |---|---|---|
-| `ways/planned.py`, `agent/`, `state/`, `policy/`, `bin/`, `tools/`, `prompts/` | **RepoMind as it is**: Assignment 5's working solution, the planned way. Every call goes through the registry and `policy/hook.py` | Only to add Part C's arm, as `ways/arm_<name>.py`, and `prompts/judge.md` |
-| `ways/agent.py`, `ways/direct.py` and the earlier ways | The agent way (Assignment 6's single agent) and Assignment 1's direct call, two of Part C's arms | No |
-| `fixtures/traces7/` | 60 recorded runs from RepoMind's history on the pool's issues: each trace, whose `tool_call` lines carry the whole result, and its end state; and slide 27's trace with its task | **Never** |
-| `fixtures/issues/pool/`, `fixtures/closed_issues.yaml` | Every issue behind the recorded runs, runnable as a golden task, and what the maintainers did with each issue they closed | **Never** |
-| `fixtures/judge/outputs/` | The 60 comments to label for Part D, each with its issue, what RepoMind's tools returned, the model that wrote it, and two other versions of the comment | **Never** |
-| `eval/grounded.py`, `eval/stats.py`, `eval/metrics.py`, `eval/results_07.py`, `eval/judge.py` | Assignment 7's stubs: the interfaces the checker calls, and what each must do | **Yes** |
-| `eval/check_task.py` and the rest of `eval/` | Earlier assignments' checks and reports | No |
-| `run.py`, `harness/` | New for Assignment 7: `--subset`, golden tasks (`harness/tasks.py`), the end state with what a run closed, merged and pushed, `TOOL_EXAMPLES`, and judge sessions (`harness/meter.py`) | No |
-| `checks/` | `check_07.py`, the Assignment 7 checker, and `FORMATS.md`, which defines every format it reads (section 15 is new) | No |
-| `tests/` | The harness's own tests | Add `tests/test_eval.py`; change nothing else |
-| `settings.yaml`, `pricing.yaml` | Your model, the ceilings, the dated price sheet | Once, in setup: your model and its price line; never the ceilings |
-| `reports/`, `CHANGES.md`, `ARCHITECTURE.md` | Your write-ups; `reports/` starts with the templates for `LAB_07.md` and `LAB_07.json` | **Yes** |
-| `runs/`, `tracker/`, `results/`, `logs/` | Made as you run: traces, call records, the ledger, the tracker's database, the logs, judge sessions in `runs/judge/`, and your `results/A.jsonl` and `results/B.jsonl` | Written by the harness and your code; **commit them** |
+| Planned against unplanned agent, tokens per run | The plan cut tokens per run by 28% (9,064 against 12,538) | Stage 2 report, [LAB_02.md](https://github.com/shruti072003/agentic-ai-assignment2/blob/HEAD/reports/LAB_02.md) |
+| Injected timeouts, 12 runs per arm | A control with random keys posted duplicate comments in 6 of 12 runs. Harness-made keys posted none. | Stage 3 report, [LAB_03.md](https://github.com/shruti072003/agentic-ai-assignment3/blob/HEAD/reports/LAB_03.md) |
+| A/B test, 100 runs on the golden set | On an adversarial task, the unplanned agent closed 5 other users' issues in every run. The planned agent never closed an issue. | [reports/LAB_07.md](reports/LAB_07.md) |
 
-## Running
+The policy did not stop the closed issues, because `close_issue` is an independent action. The plan stopped them, because closing other issues was not in the plan. One layer of defense is not enough.
 
-```bash
-python run.py --tasks eval/golden/v1/tasks --subset eval/subsets/claim.txt --way planned --runs 3       # an arm, three sweeps
-python run.py --tasks eval/golden/v1/tasks --subset eval/subsets/claim.txt --way planned --runs 2 \
-    --start-sweep 4                                                                                     # sweeps 4 and 5
-TOOL_EXAMPLES=off python run.py --tasks eval/golden/v1/tasks --subset eval/subsets/claim.txt \
-    --way planned --runs 3                                                                              # claim 3's arm B
-python run.py --tasks eval/golden/v1/tasks --way planned --backend harness.scripted:ScriptedTriage     # every task, free
-python -m eval.results_07 --arm A --way planned --claim plan                                           # results/A.jsonl
-make check-07                                                                                          # the Assignment 7 checker
-```
+## Evaluation harness
 
-`--tasks` takes your golden set's folder, and `--subset` the file of task IDs Part C
-runs. On your model, a run of a task that a way has already finished at that sweep,
-with the same switches, is skipped, so the same command again redoes only the runs a
-rate limit or the daily quota stopped. To measure a way again after a change,
-`python run.py --tasks eval/golden/v1/tasks --way <way> --discard` first. Scripted
-runs always run anew, cost nothing, and score nothing.
+- **Golden set:** 28 tasks from RepoMind's own traces. There are 13 routine, 6 unusual, 6 should-not-act and 3 adversarial tasks. Each task has an expected decision and an expected end state. See `eval/golden/v1/`.
+- **Statistics:** pass@k, pass^k, spread, bootstrap confidence intervals and sweep sizing. See `eval/stats.py`.
+- **Trajectory metrics:** five metrics, such as repeated calls. See `eval/metrics.py`.
+- **Pre-registered claim:** the pass bar was committed before the final sweeps. See `eval/thresholds/claim.yaml`.
+- **LLM judge:** measured against 60 hand labels on a held-out test set. See `eval/judge.py`.
 
-**Memory.** Every run starts from an empty memory store: `run.py` sets
-`REPOMIND_STORE=empty` unless you set it, so no run reads what an earlier one
-remembered. `REPOMIND_STORE=shared` gives every run `state/store.db`, as Assignments
-4 to 6 did.
+## Repository layout
 
-**Switches** (`harness/switches.py`) are read from the environment and recorded in
-every `run_start` line: Assignment 3's four, and `TOOL_EXAMPLES=off`, which sends
-every tool definition without the examples at the end of its description. A
-resumed run keeps the switches it started with.
+| Path | Contents |
+|---|---|
+| `agent/` | The bounded loop, the planner prompt and the plan validator |
+| `ways/` | The planned way (plan, validate, execute) and the A/B arms |
+| `tools/` | Ten tool definitions and the registry |
+| `policy/` | The autonomy policy, the hook, boundaries, escalation and stop |
+| `state/` | The SQLite checkpointer and memory store |
+| `harness/` | The metered client, tracker, reviewer, traces and runner |
+| `eval/` | The golden set, grounded check, statistics, metrics and judge |
+| `bin/` | `stop`, `review`, `rollback` and `replay_policy` |
+| `reports/` | The evaluation report |
+| `ARCHITECTURE.md` | Each of the seven agent layers, with the file and line that enforces it |
 
-**Killed and resumed runs**, for claim 4: `--die-after-step N` kills a run just
-after its plan's step N returns, and `python run.py --resume <run_id>` runs it again
-under the same `run_id`, as in Assignment 4. A resumed run is one run in your
-results, its calls every `tool_call` line before and after its `resume` line.
+## Run it
 
-**The judge** runs in a session of its own, outside any run, so its calls are
-metered and priced like every run's and count against `lab_token_ceiling`:
-`harness.meter.judge_session` (below). `harness.scripted:PassEverything` is a judge
-that passes everything: a coin, for testing your plumbing and your coin guard for
-nothing.
-
-## How your code calls the harness
-
-```python
-# A golden task, its end state, and your grounded check (checks/FORMATS.md, sections 15.1 to 15.3)
-from harness.tasks import load_task, load_tasks, end_state, load_state, read_subset, secret_values
-task = load_task("eval/golden/v1/tasks/g07.yaml")
-task.stratum, task.decision, task.expect, task.reference, task.source, task.runs
-state = end_state(Tracker(flaky=False, readback_fail=False), run_id, task)   # a live run's
-state = load_state("fixtures/traces7/<run_id>.state.json")                   # a recorded run's
-from eval.grounded import check
-check(task, state)["passed"], check(task, state)["facts"]
-
-# A run's trace and its call record
-from harness.trace import read_trace
-lines = read_trace(Path("runs") / f"{run_id}.jsonl")          # one dict per line
-from eval.results_07 import finished_runs, call_record
-
-# A comment's two lines
-from harness.formats import parse_triage_comment, format_triage_comment
-label, file = parse_triage_comment(body)
-
-# The judge: a metered session, outside any run (section 15.10)
-from harness.meter import judge_session
-with judge_session("test-1") as session:           # backend="harness.scripted:PassEverything" for free
-    response = session.client.create(system=prompt, messages=[{"role": "user", "content": text}])
-    session.trace.model_call(0, response, purpose="judge")
-    response.text, session.id, session.model
-```
-
-## The rules the harness enforces
-
-- **Success is read from the environment, never from the agent.** The grounded
-  check reads the tracker; a spend comes from the `run_end` lines.
-- **Every read of the tracker is scoped to one run**, and every write is stamped
-  with it.
-- **Every run has a hard ceiling**: its task's budget, under the harness's own
-  (`session_token_ceiling`); and **every assignment has one** (`lab_token_ceiling`).
-  The runner stops starting runs at the second. Ask before you pass `--over-budget`.
-- **Every run records what it held constant**: the model, the tools, the budget, the
-  evaluator and the task set.
-- **Prompts live in `prompts/`**, and a layer held only by a prompt is empty.
-- **Disclose AI assistance** in each report: which tool, what it wrote, what you
-  checked.
-
-## Submitting an assignment
-
-Your copy of this repository is private. When you create it, add the course
-staff's GitHub account as a collaborator (**Settings**, then **Collaborators**)
-and post its URL on the assignment in Canvas: that is how staff find and read
-your work.
-
-Run `make check-07`, commit everything, including `runs/`, `tracker/` and
-`results/`, tag the commit and push both. A tag you have not pushed has not been
-submitted.
+You need Python 3.10 or later, `git` and `make`.
 
 ```bash
-make check-07
-git add -A
-git commit -m "Assignment 7"
-git tag lab-07
-git push
-git push origin lab-07
+make setup                         # make .venv and install the dependencies
+source .venv/bin/activate
+make test                          # the harness tests; they use no tokens
 ```
+
+The free scripted backend runs every golden task with no API key:
+
+```bash
+python run.py --tasks eval/golden/v1/tasks --way planned --backend harness.scripted:ScriptedTriage
+```
+
+To use a real model, set `provider`, `model` and `api_key_env` in `settings.yaml`. Then do these steps:
+
+```bash
+export OPENAI_API_KEY=...          # never commit the key
+make ping                          # check the key, the model and tool calling
+export REVIEWER=scripted:approve-all
+python run.py --way planned --issues 4201
+```
+
+## Note on fixtures
+
+`fixtures/repo/config/secrets.env` is a test fixture. All of its values are fake.
